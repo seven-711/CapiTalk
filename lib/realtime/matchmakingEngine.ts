@@ -23,8 +23,20 @@ const ROOM_FRESH_WINDOW_MS = 20000;
 const RECENT_RELAXATION_MS = 3000;
 
 export function getWsUrl(): string | null {
-  if (process.env.NEXT_PUBLIC_WS_URL) {
-    return process.env.NEXT_PUBLIC_WS_URL;
+  const configured = process.env.NEXT_PUBLIC_WS_URL?.trim();
+  if (configured) {
+    if (/^wss?:\/\//i.test(configured)) {
+      return configured;
+    }
+    if (/^https?:\/\//i.test(configured)) {
+      return configured.replace(/^http/i, 'ws');
+    }
+    const isLocalHost = /^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(configured);
+    const protocol =
+      typeof window !== 'undefined'
+        ? (window.location.protocol === 'https:' && !isLocalHost ? 'wss:' : 'ws:')
+        : (isLocalHost ? 'ws:' : 'wss:');
+    return `${protocol}//${configured.replace(/^\/+/, '')}`;
   }
   if (typeof window !== 'undefined') {
     const host = window.location.hostname;
