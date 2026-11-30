@@ -1,9 +1,33 @@
 import { NextResponse } from 'next/server';
-import { getAdminDb } from '@/lib/firebase/admin';
+import { FREEDOM_WALL_SETTINGS_DOC, getAdminDb, getRequireNoteApproval } from '@/lib/firebase/admin';
 import { db as clientDb, isFirebaseConfigured, COLLECTIONS } from '@/lib/firebase/client';
 import { validatePostBody, validatePostTitle } from '@/lib/utils/textLimits';
 import { verifyAdminToken } from '@/lib/auth/adminCrypto';
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where } from 'firebase/firestore';
+
+export const dynamic = 'force-dynamic';
+
+async function readRequireNoteApprovalFromServer(): Promise<boolean> {
+  const adminDb = getAdminDb();
+  return getRequireNoteApproval(
+    adminDb,
+    isFirebaseConfigured && clientDb
+      ? async () => {
+          const snap = await getDoc(doc(clientDb!, COLLECTIONS.APP_SETTINGS, FREEDOM_WALL_SETTINGS_DOC));
+          const val = snap.exists() ? snap.data()?.require_note_approval : undefined;
+          return typeof val === 'boolean' ? val : undefined;
+        }
+      : undefined
+  );
+}
+
+export async function GET() {
+  const requireNoteApproval = await readRequireNoteApprovalFromServer();
+  return NextResponse.json(
+    { success: true, requireNoteApproval },
+    { status: 200, headers: { 'Cache-Control': 'no-store' } }
+  );
+}
 
 // Simple in-memory rate limiter for serverless edge cases
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
@@ -221,7 +245,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, message: 'Post created successfully.' }, { status: 200 });
     }
 
-    const finalStatus = isAdminMode ? 'approved' : 'pending';
+    const requireNoteApproval = await readRequireNoteApprovalFromServer();
+    const finalStatus = isAdminMode || !requireNoteApproval ? 'approved' : 'pending';
     const finalColor = isAdminMode ? '#701a31' : (postData.color || '#ffc900');
 
     const safeAuthorAlias = isVerifiedAdmin && postData.is_admin === true
@@ -281,6 +306,7 @@ export async function POST(req: Request) {
       success: true,
       message: 'Post created successfully.',
       post: insertPayload,
+      requireNoteApproval,
       imageUrl: finalImageUrl,
     }, { status: 200 });
   } catch (error: any) {

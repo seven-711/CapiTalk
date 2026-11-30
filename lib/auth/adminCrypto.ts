@@ -11,14 +11,14 @@ const DEFAULT_SECRET = 'capitalk_admin_hardened_secret_key_v2_9f83a21e4d7c6b5';
 
 function getAdminSecret(): string {
   return (
-    process.env.ADMIN_SESSION_SECRET ||
-    process.env.FIREBASE_PRIVATE_KEY ||
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.FIREBASE_PRIVATE_KEY?.trim() ||
     DEFAULT_SECRET
   );
 }
 
 function getExpectedPasscode(): string {
-  return process.env.ADMIN_ACCESS_PASSCODE || 'CapiTalk#Admin_2026!Secured';
+  return (process.env.ADMIN_ACCESS_PASSCODE || 'CapiTalk#Admin_2026!Secured').trim();
 }
 
 function base64UrlEncode(str: string): string {

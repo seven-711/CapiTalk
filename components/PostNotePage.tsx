@@ -103,6 +103,7 @@ export const PostNotePage: React.FC = () => {
   const {
     currentUser,
     freedomPosts,
+    requireNoteApproval,
     addFreedomPost,
     setViewState,
     goBack,
@@ -1336,7 +1337,7 @@ export const PostNotePage: React.FC = () => {
             </h3>
 
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              {postAsAdmin
+              {postAsAdmin || !requireNoteApproval
                 ? 'Published live to Freedom Wall'
                 : 'Submitted for review'}
             </p>

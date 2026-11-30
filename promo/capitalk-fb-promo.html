@@ -1,0 +1,1147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CapiTalk — Capitol University Facebook Promo</title>
+<style>
+  html, body {
+    margin: 0;
+    background: #2c2e2a;
+    display: grid;
+    place-items: center;
+    height: 100vh;
+    overflow: hidden;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  canvas {
+    width: min(96vw, 96vh);
+    height: min(96vw, 96vh);
+    border-radius: 20px;
+    cursor: pointer;
+  }
+  .hint {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #f5f1e4;
+    background: rgba(44, 46, 42, 0.85);
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1080"></canvas>
+<div class="hint" id="hint">Click anywhere to play with soundtrack</div>
+<script>
+const W = 1080, H = 1080, FPS = 30, DUR = 20, FRAMES = FPS * DUR;
+const cv = document.getElementById('c');
+cv.width = W; cv.height = H;
+let ctx = cv.getContext('2d');
+
+// CapiTalk DESIGN.md Palette (Warm Storybook on Cream Paper)
+const CREAM   = '#f5f1e4';
+const SAND    = '#e0dbce';
+const WHITE   = '#ffffff';
+const INK     = '#2c2e2a';
+const MUTED   = '#80827f';
+const MAROON  = '#701a31';
+const GRASS   = '#8ed462';
+const SKY     = '#2ba0ff';
+const SUN     = '#f5e211';
+const CORAL   = '#ff705d';
+const FONT_STACK = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+
+// Math & deterministic PRNG
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
+const easeIn = t => Math.pow(clamp(t), 3);
+const easeInOut = t => { t = clamp(t); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const backOut = (t, s = 1.55) => { t = clamp(t); return 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2); };
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+
+function rng(seed) {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Layout collision registry for layout-check.mjs
+let LAYOUT = [];
+function claim(id, kind, x, y, w, h) {
+  const m = ctx.getTransform();
+  const P = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => [
+    m.a * px + m.c * py + m.e,
+    m.b * px + m.d * py + m.f,
+  ]);
+  const xs = P.map(p => p[0]);
+  const ys = P.map(p => p[1]);
+  LAYOUT.push({
+    id,
+    kind,
+    x: Math.min(...xs),
+    y: Math.min(...ys),
+    w: Math.max(...xs) - Math.min(...xs),
+    h: Math.max(...ys) - Math.min(...ys),
+  });
+}
+
+function withCamera(cam, fn) {
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.scale(cam.k, cam.k);
+  ctx.translate(-cam.cx, -cam.cy);
+  fn();
+  ctx.restore();
+}
+
+// Subtle warm cream paper texture pre-baked deterministically once
+const paper = document.createElement('canvas');
+paper.width = W; paper.height = H;
+(() => {
+  const p = paper.getContext('2d');
+  const r = rng(42);
+  p.fillStyle = CREAM;
+  p.fillRect(0, 0, W, H);
+  // Soft editorial cream grain
+  for (let i = 0; i < 18000; i++) {
+    p.fillStyle = r() < 0.5 ? 'rgba(44,46,42,0.018)' : 'rgba(255,255,255,0.22)';
+    p.fillRect(r() * W, r() * H, 1.5, 1.5);
+  }
+  // Subtle cream fibers
+  p.strokeStyle = 'rgba(112,26,49,0.035)';
+  p.lineWidth = 1;
+  for (let i = 0; i < 90; i++) {
+    const x = r() * W, y = r() * H, a = r() * Math.PI * 2, len = 8 + r() * 18;
+    p.beginPath();
+    p.moveTo(x, y);
+    p.quadraticCurveTo(x + Math.cos(a) * len * 0.5 + 3, y + Math.sin(a) * len * 0.5, x + Math.cos(a) * len, y + Math.sin(a) * len);
+    p.stroke();
+  }
+})();
+
+// ---------- Storyboard Beat Grid & Soundtrack Contract ----------
+const BPM = 120, BEAT = 60 / BPM;
+const b = n => n * BEAT; // beat n in seconds (1 beat = 0.5s, 1 bar = 2.0s)
+
+const SECTIONS = [
+  [0, 1, ['pad', 'pluck', 'bassHalf']],
+  [1, 2, ['pad', 'pluck', 'hat8', 'bassHalf']],
+  [2, 3, ['pad', 'pluck', 'hat8', 'kick2', 'bassHalf']],
+  [3, 5, ['pad', 'pluck', 'hat8', 'kick4', 'bassHalf']],
+  [5, 7, ['pad', 'lead', 'hat8', 'kick4', 'clap', 'bassHalf']],
+  [7, 8, []], // clean 1-bar break before Privacy Guarantee punch
+  [8, 9, ['pad', 'pluck', 'hat8', 'kick2', 'bassHalf']],
+  [9, 10, ['pad', 'pluck']],
+];
+
+const SHOTS = [
+  { from: 0,     to: b(4),  cam: t => ({ cx: W / 2, cy: H / 2, k: 1 + 0.03 * prog(t, 0, b(4)) }) },
+  { from: b(4),  to: b(12), cam: t => ({ cx: W / 2, cy: H / 2, k: 1 + 0.035 * prog(t, b(4), b(12)) }) },
+  { from: b(12), to: b(20), cam: t => ({ cx: W / 2, cy: H / 2, k: 1 + 0.025 * prog(t, b(12), b(20)) }) },
+  { from: b(20), to: b(28), cam: t => ({ cx: W / 2, cy: H / 2, k: 1 + 0.03 * prog(t, b(20), b(28)) }) },
+  { from: b(28), to: b(32), cam: t => ({ cx: W / 2, cy: H / 2, k: 1.03 - 0.03 * easeOut(prog(t, b(28), b(30))) }) },
+  { from: b(32), to: DUR,   cam: t => ({ cx: W / 2, cy: H / 2, k: 1.02 - 0.02 * easeOut(prog(t, b(32), b(35))) }) },
+];
+
+const EVENTS = [
+  [0.25, 'pop'],
+  [0.70, 'swish'],
+  [2.30, 'swish'],
+  [3.15, 'click'],
+  [4.00, 'pop'],
+  [4.90, 'notify'],
+  [6.15, 'popLow', 0],
+  [6.55, 'popLow', 1],
+  [6.95, 'popLow', 2],
+  [7.80, 'clack'],
+  [8.50, 'ding'],
+  [10.20, 'swish'],
+  [11.05, 'pop'],
+  [11.65, 'pop'],
+  [12.25, 'flag'],
+  [14.70, 'thud'],
+  [15.20, 'ding'],
+  [16.25, 'notify'],
+  [17.25, 'click'],
+];
+
+// ---------- Shared Drawing Helpers ----------
+function fillStrokeRoundRect(x, y, w, h, r, fillStyle, strokeStyle = INK, lw = 3) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  if (fillStyle) {
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+  }
+  if (strokeStyle && lw > 0) {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
+}
+
+function drawLayeredCard(id, x, y, w, h, r, fillStyle, opts = {}) {
+  const { offsetCol = null, offsetX = 10, offsetY = 10, lw = 2.5, alpha = 1, claimKind = 'keep' } = opts;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (offsetCol) {
+    fillStrokeRoundRect(x + offsetX, y + offsetY, w, h, r, offsetCol, INK, lw);
+  }
+  fillStrokeRoundRect(x, y, w, h, r, fillStyle, INK, lw);
+  if (id && claimKind) claim(id, claimKind, x, y, w, h);
+  ctx.restore();
+}
+
+function drawTextClaimed(id, text, x, y, opts = {}) {
+  const {
+    size = 32,
+    weight = 600,
+    col = INK,
+    align = 'center',
+    baseline = 'middle',
+    maxWidth = null,
+    alpha = 1,
+    letterSpacing = 0,
+    claimBox = true,
+  } = opts;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = `${weight} ${size}px ${FONT_STACK}`;
+  ctx.fillStyle = col;
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
+  if (letterSpacing && ctx.letterSpacing !== undefined) {
+    ctx.letterSpacing = `${letterSpacing}px`;
+  }
+  const metrics = ctx.measureText(text);
+  const w = maxWidth ? Math.min(maxWidth, metrics.width) : metrics.width;
+  const h = size * 1.15;
+  let bx = x;
+  if (align === 'center') bx = x - w / 2;
+  else if (align === 'right') bx = x - w;
+  let by = y - h / 2;
+  if (baseline === 'top') by = y;
+  else if (baseline === 'bottom') by = y - h;
+  if (maxWidth) ctx.fillText(text, x, y, maxWidth);
+  else ctx.fillText(text, x, y);
+  if (claimBox && id) claim(id, 'text', bx, by, w, h);
+  ctx.restore();
+}
+
+// Draw Capi-Coin Maroon Mascot ("C")
+function drawCoinMascot(cx, cy, size, tiltDeg = 12, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.rotate((tiltDeg * Math.PI) / 180);
+  // Layer ring
+  ctx.beginPath();
+  ctx.ellipse(5, 6, size * 0.5, size * 0.425, 0, 0, Math.PI * 2);
+  ctx.fillStyle = INK;
+  ctx.fill();
+  // Maroon body
+  ctx.beginPath();
+  ctx.ellipse(0, 0, size * 0.5, size * 0.425, 0, 0, Math.PI * 2);
+  ctx.fillStyle = MAROON;
+  ctx.fill();
+  ctx.lineWidth = Math.max(2.5, size * 0.04);
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // "C" letterform (non-colliding emblem mark inside mascot)
+  ctx.font = `600 ${Math.round(size * 0.48)}px ${FONT_STACK}`;
+  ctx.fillStyle = WHITE;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('C', 0, size * 0.02);
+  ctx.restore();
+}
+
+// Draw Paper-Cut Student Character (from PaperCutArt.tsx)
+function drawPaperStudent(cx, cy, scale, variant, opts = {}) {
+  const { wave = 0, blink = false, alpha = 1 } = opts;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  const bodyCol = variant === 'green' ? GRASS : variant === 'sky' ? SKY : CORAL;
+  const headCol = variant === 'green' ? SUN : variant === 'sky' ? WHITE : GRASS;
+
+  // Shoulders / torso dome
+  ctx.beginPath();
+  ctx.moveTo(-64, 70);
+  ctx.bezierCurveTo(-64, 18, -34, -8, 0, -8);
+  ctx.bezierCurveTo(34, -8, 64, 18, 64, 70);
+  ctx.closePath();
+  ctx.fillStyle = bodyCol;
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = INK;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  if (variant === 'sky') {
+    // CU pennant stick + maroon flag
+    ctx.beginPath();
+    ctx.moveTo(68, -48);
+    ctx.lineTo(68, 44);
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(70, -46);
+    ctx.lineTo(122, -30);
+    ctx.lineTo(70, -14);
+    ctx.closePath();
+    ctx.fillStyle = MAROON;
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  if (variant === 'green') {
+    // Waving hand
+    const wy = Math.sin(wave) * 8;
+    ctx.beginPath();
+    ctx.moveTo(54, 14);
+    ctx.quadraticCurveTo(74, 2, 78, -22 + wy);
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(78, -24 + wy, 8.5, 0, Math.PI * 2);
+    ctx.fillStyle = WHITE;
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Head
+  ctx.beginPath();
+  ctx.arc(0, -34, 25, 0, Math.PI * 2);
+  ctx.fillStyle = headCol;
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+
+  // Headphones cups for coral variant
+  if (variant === 'coral') {
+    ctx.beginPath();
+    ctx.arc(0, -34, 29, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    fillStrokeRoundRect(-31, -44, 11, 21, 5.5, WHITE, INK, 2.5);
+    fillStrokeRoundRect(20, -44, 11, 21, 5.5, WHITE, INK, 2.5);
+  }
+
+  // Face
+  if (blink) {
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-11, -36); ctx.lineTo(-5, -36);
+    ctx.moveTo(5, -36); ctx.lineTo(11, -36);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(-8, -36, 3, 0, Math.PI * 2);
+    ctx.arc(8, -36, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(0, -29, 8.5, 0.2, Math.PI - 0.2);
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+// Vector icons (zero font/emoji fallback bugs)
+function drawHeartIcon(cx, cy, r, fill = CORAL, stroke = INK, lw = 2.4) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  ctx.moveTo(0, r * 0.78);
+  ctx.bezierCurveTo(-r * 1.15, r * 0.05, -r * 1.0, -r * 0.9, -r * 0.45, -r * 0.85);
+  ctx.bezierCurveTo(-r * 0.12, -r * 0.82, 0, -r * 0.42, 0, -r * 0.42);
+  ctx.bezierCurveTo(0, -r * 0.42, r * 0.12, -r * 0.82, r * 0.45, -r * 0.85);
+  ctx.bezierCurveTo(r * 1.0, -r * 0.9, r * 1.15, r * 0.05, 0, r * 0.78);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (lw > 0) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawNoteIcon(cx, cy, s, fill = INK) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = fill;
+  ctx.lineWidth = s * 0.18;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.ellipse(-s * 0.35, s * 0.38, s * 0.24, s * 0.18, -0.35, 0, Math.PI * 2);
+  ctx.ellipse(s * 0.32, s * 0.24, s * 0.24, s * 0.18, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.16, s * 0.35);
+  ctx.lineTo(-s * 0.16, -s * 0.36);
+  ctx.lineTo(s * 0.51, -s * 0.50);
+  ctx.lineTo(s * 0.51, s * 0.21);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFlameIcon(cx, cy, s, fill = CORAL) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  ctx.moveTo(0, -s * 0.85);
+  ctx.bezierCurveTo(s * 0.45, -s * 0.4, s * 0.65, 0, s * 0.55, s * 0.45);
+  ctx.bezierCurveTo(s * 0.45, s * 0.82, -s * 0.45, s * 0.82, -s * 0.55, s * 0.45);
+  ctx.bezierCurveTo(-s * 0.68, 0, -s * 0.35, -s * 0.35, -s * 0.18, -s * 0.12);
+  ctx.bezierCurveTo(-s * 0.18, -s * 0.5, -s * 0.1, -s * 0.72, 0, -s * 0.85);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, s * 0.32, s * 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = SUN;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawShieldIcon(cx, cy, s, fill = WHITE) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  ctx.moveTo(0, -s * 0.85);
+  ctx.lineTo(s * 0.72, -s * 0.55);
+  ctx.bezierCurveTo(s * 0.72, s * 0.15, s * 0.35, s * 0.65, 0, s * 0.9);
+  ctx.bezierCurveTo(-s * 0.35, s * 0.65, -s * 0.72, s * 0.15, -s * 0.72, -s * 0.55);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // Checkmark inside
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.26, s * 0.02);
+  ctx.lineTo(-s * 0.05, s * 0.25);
+  ctx.lineTo(s * 0.32, -s * 0.22);
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = MAROON;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawArrowCircle(cx, cy, r, bg = SKY) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.34, 0);
+  ctx.lineTo(r * 0.32, 0);
+  ctx.moveTo(r * 0.05, -r * 0.28);
+  ctx.lineTo(r * 0.34, 0);
+  ctx.lineTo(r * 0.05, r * 0.28);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Persistent top header pill & subtle progress bar (minimal chrome)
+function drawHeaderChrome(t) {
+  // Floating top pill
+  fillStrokeRoundRect(72, 46, 260, 56, 28, WHITE, INK, 2);
+  claim('brand_pill', 'keep', 72, 46, 260, 56);
+  drawCoinMascot(108, 74, 34, 10, 1);
+  drawTextClaimed('brand_name', 'CapiTalk', 142, 74, {
+    size: 25, weight: 600, align: 'left', col: INK,
+  });
+
+  // Live CU Pill on top right
+  fillStrokeRoundRect(708, 46, 300, 56, 28, WHITE, INK, 2);
+  claim('cu_pill', 'keep', 708, 46, 300, 56);
+  // Pulsing green status dot
+  const pulse = 1 + 0.22 * Math.sin(t * Math.PI * 4);
+  ctx.beginPath();
+  ctx.arc(740, 74, 6.5 * pulse, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(142, 212, 98, 0.32)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(740, 74, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = GRASS;
+  ctx.fill();
+  drawTextClaimed('cu_tag', 'Capitol University', 758, 74, {
+    size: 21, weight: 500, align: 'left', col: INK,
+  });
+
+  // Subtle paper timeline strip at very bottom
+  ctx.fillStyle = SAND;
+  ctx.fillRect(72, H - 36, W - 144, 6);
+  ctx.fillStyle = MAROON;
+  ctx.fillRect(72, H - 36, (W - 144) * clamp(t / DUR), 6);
+}
+
+// ---------- Scene 1 (0.0s - 2.0s): THE HOOK ----------
+function drawScene1(t) {
+  const lt = t;
+  // Subtle ambient geometric arcs in sandstone
+  ctx.save();
+  ctx.strokeStyle = SAND;
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 12]);
+  ctx.beginPath();
+  ctx.arc(W / 2, 430, 290 + Math.sin(t * 2) * 6, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Giant Capi-Coin hero drop
+  const coinP = backOut(prog(lt, 0.12, 0.65), 1.5);
+  const coinY = lerp(-120, 320, coinP);
+  drawCoinMascot(W / 2, coinY, 170, 12 - 4 * Math.sin(t * 3), 1);
+  claim('s1_coin', 'keep', W / 2 - 90, coinY - 80, 180, 160);
+
+  // Grass badge pill
+  const badgeP = easeOut(prog(lt, 0.40, 0.78));
+  if (badgeP > 0.01) {
+    const bw = 380, bh = 50, bx = W / 2 - bw / 2, by = lerp(475, 450, badgeP);
+    drawLayeredCard('s1_badge_box', bx, by, bw, bh, 25, GRASS, { alpha: badgeP, lw: 2.5 });
+    drawTextClaimed('s1_badge_txt', 'ANONYMOUS CAMPUS SPACE', W / 2, by + bh / 2, {
+      size: 21, weight: 600, col: INK, alpha: badgeP,
+    });
+  }
+
+  // Masked headline wipe up
+  const h1P = easeOut(prog(lt, 0.60, 1.05));
+  const h2P = easeOut(prog(lt, 0.72, 1.18));
+  drawTextClaimed('s1_h1', 'Talk across', W / 2, lerp(590, 560, h1P), {
+    size: 104, weight: 600, col: INK, alpha: h1P, letterSpacing: -4,
+  });
+  drawTextClaimed('s1_h2', 'colleges.', W / 2, lerp(725, 695, h2P), {
+    size: 104, weight: 600, col: MAROON, alpha: h2P, letterSpacing: -4,
+  });
+
+  // Subheadline
+  const subP = easeOut(prog(lt, 1.00, 1.45));
+  if (subP > 0.01) {
+    drawTextClaimed('s1_sub', 'Meet students across CU without revealing who you are.', W / 2, 810, {
+      size: 28, weight: 500, col: MUTED, alpha: subP,
+    });
+  }
+
+  // Floating decorative sticker dots
+  ctx.save();
+  const sA = easeOut(prog(lt, 0.3, 0.9));
+  ctx.globalAlpha = sA;
+  ctx.fillStyle = SKY; ctx.beginPath(); ctx.arc(205, 290, 16, 0, Math.PI * 2); ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
+  ctx.fillStyle = SUN; ctx.beginPath(); ctx.arc(870, 345, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = CORAL; ctx.beginPath(); ctx.arc(885, 585, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- Scene 2 (2.0s - 6.0s): 1-ON-1 ANONYMOUS MATCH ----------
+function drawScene2(t) {
+  const lt = t - b(4);
+  // Section pill & heading at top safe zone
+  const titleP = easeOut(prog(lt, 0.05, 0.45));
+  drawLayeredCard('s2_tag_box', 84, 146, 226, 42, 21, GRASS, { alpha: titleP, lw: 2 });
+  drawTextClaimed('s2_tag_txt', '1-ON-1 MATCHMAKING', 197, 167, {
+    size: 16, weight: 600, col: INK, alpha: titleP,
+  });
+  drawTextClaimed('s2_title', 'Pick a college. Match live.', 84, 234, {
+    size: 60, weight: 600, align: 'left', col: INK, alpha: titleP, letterSpacing: -2.2,
+  });
+
+  // Department pills row
+  const depts = [
+    { name: 'CCS', col: WHITE },
+    { name: 'Engineering', col: WHITE },
+    { name: 'Nursing', col: WHITE },
+    { name: 'CAS', col: WHITE },
+  ];
+  const activeIdx = Math.min(3, Math.floor(prog(lt, 0.4, 1.35) * 4));
+  const pillsP = easeOut(prog(lt, 0.25, 0.65));
+  const pillW = 205, gap = 18, startX = 84;
+  depts.forEach((d, idx) => {
+    const px = startX + idx * (pillW + gap);
+    const isSelected = lt > 1.15 ? idx === 0 : idx === activeIdx;
+    const fillCol = isSelected ? SUN : WHITE;
+    drawLayeredCard(`s2_dept_${idx}`, px, 302, pillW, 56, 28, fillCol, { alpha: pillsP, lw: isSelected ? 3 : 2 });
+    drawTextClaimed(`s2_dept_txt_${idx}`, d.name, px + pillW / 2, 330, {
+      size: 22, weight: isSelected ? 600 : 500, col: INK, alpha: pillsP,
+    });
+  });
+
+  // Main matchmaking conversation card
+  const stageP = easeOut(prog(lt, 0.35, 0.85));
+  const cardX = 84, cardY = 398, cardW = 912, cardH = 560;
+  drawLayeredCard('s2_stage', cardX, cardY, cardW, cardH, 48, WHITE, {
+    offsetCol: SAND, offsetX: 12, offsetY: 12, alpha: stageP, lw: 3,
+  });
+
+  // Inside card: left & right students + dashed connection arc
+  const charP = backOut(prog(lt, 0.45, 0.95), 1.4);
+  const lx = lerp(110, 235, charP), rx = lerp(960, 800, charP);
+  drawPaperStudent(lx, 690, 1.42, 'green', { wave: t * 6, alpha: stageP });
+  claim('s2_char_l', 'keep', lx - 105, 585, 210, 210);
+  drawPaperStudent(rx, 690, 1.42, 'sky', { blink: (t % 3.2) > 3.05, alpha: stageP });
+  claim('s2_char_r', 'keep', rx - 105, 570, 250, 230);
+
+  // Dashed connection arc between heads
+  const connP = easeOut(prog(lt, 1.1, 1.75));
+  if (connP > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = connP;
+    ctx.strokeStyle = GRASS;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([10, 10]);
+    ctx.beginPath();
+    ctx.moveTo(320, 610);
+    ctx.quadraticCurveTo(W / 2, 515, 715, 610);
+    ctx.stroke();
+    ctx.restore();
+
+    // Match pill in center top of stage
+    drawLayeredCard('s2_matched_pill', W / 2 - 140, 440, 280, 48, 24, GRASS, { alpha: connP, lw: 2.5 });
+    drawTextClaimed('s2_matched_txt', 'MATCHED IN 1.2s', W / 2, 464, {
+      size: 20, weight: 600, col: INK, alpha: connP,
+    });
+  }
+
+  // Chat bubble 1 (Left -> top-left inside stage, clear of character)
+  const b1P = backOut(prog(lt, 1.95, 2.35), 1.3);
+  if (b1P > 0.01) {
+    const bw = 340, bh = 78, bx = 132, by = lerp(525, 495, b1P);
+    drawLayeredCard('s2_b1', bx, by, bw, bh, 39, CREAM, { alpha: b1P, lw: 2.5 });
+    drawTextClaimed('s2_b1_txt', "What's ur college?", bx + bw / 2, by + bh / 2, {
+      size: 26, weight: 600, col: INK, alpha: b1P,
+    });
+  }
+
+  // Chat bubble 2 (Right -> lower-middle right inside stage)
+  const b2P = backOut(prog(lt, 2.80, 3.20), 1.3);
+  if (b2P > 0.01) {
+    const bw = 340, bh = 78, bx = 608, by = lerp(845, 815, b2P);
+    drawLayeredCard('s2_b2', bx, by, bw, bh, 39, MAROON, { alpha: b2P, lw: 2.5 });
+    drawTextClaimed('s2_b2_txt', 'CCS! Good luck midterms!', bx + bw / 2, by + bh / 2, {
+      size: 23, weight: 600, col: WHITE, alpha: b2P,
+    });
+  }
+
+  // Bottom bar inside card: Privacy note
+  drawTextClaimed('s2_foot', 'Ephemeral memory only — zero transcripts saved.', W / 2, 920, {
+    size: 22, weight: 500, col: MUTED, alpha: stageP,
+  });
+}
+
+// ---------- Scene 3 (6.0s - 10.0s): FREEDOM WALL + MUSIC WALL + GAMES ----------
+function drawScene3(t) {
+  const lt = t - b(12);
+  const titleP = easeOut(prog(lt, 0.05, 0.45));
+  drawLayeredCard('s3_tag', 84, 142, 230, 42, 21, SUN, { alpha: titleP, lw: 2 });
+  drawTextClaimed('s3_tag_txt', 'EVERYTHING IN ONE PLACE', 199, 163, {
+    size: 16, weight: 600, col: INK, alpha: titleP,
+  });
+  drawTextClaimed('s3_title', 'Confess. Dedicate. Play.', 84, 232, {
+    size: 62, weight: 600, align: 'left', col: INK, alpha: titleP, letterSpacing: -2.4,
+  });
+
+  // 3 Tall Paper-Cut Feature Cards side-by-side
+  const cards = [
+    { id: 'fw', x: 84,  col: SUN,   badge: 'FREEDOM WALL', delay: 0.15 },
+    { id: 'mw', x: 396, col: CORAL, badge: 'MUSIC WALL',   delay: 0.55 },
+    { id: 'gm', x: 708, col: SKY,   badge: 'CAMPUS GAMES', delay: 0.95 },
+  ];
+  const cardW = 288, cardH = 665, cardY = 304;
+
+  cards.forEach((c, idx) => {
+    const enter = backOut(prog(lt, c.delay, c.delay + 0.55), 1.3);
+    if (enter <= 0.01) return;
+    const cardAlpha = clamp(enter * 1.3);
+    const cy = lerp(cardY + 120, cardY, enter);
+    ctx.save();
+    ctx.globalAlpha = cardAlpha;
+    drawLayeredCard(`s3_card_${c.id}`, c.x, cy, cardW, cardH, 44, WHITE, {
+      offsetCol: c.col, offsetX: 8, offsetY: 10, alpha: cardAlpha, lw: 3,
+    });
+
+    // Header color band inside card
+    fillStrokeRoundRect(c.x + 18, cy + 18, cardW - 36, 52, 26, c.col, INK, 2);
+    drawTextClaimed(`s3_badge_${c.id}`, c.badge, c.x + cardW / 2, cy + 44, {
+      size: 18, weight: 600, col: INK, alpha: cardAlpha,
+    });
+
+    if (idx === 0) {
+      // Freedom Wall Card Content: Sticky Note + Heart Reaction Jump
+      drawLayeredCard('s3_fw_note', c.x + 24, cy + 98, cardW - 48, 300, 28, CREAM, { alpha: cardAlpha, lw: 2 });
+      drawTextClaimed('s3_fw_quote1', '"To the cutie', c.x + cardW / 2, cy + 185, { size: 25, weight: 600, col: INK, alpha: cardAlpha });
+      drawTextClaimed('s3_fw_quote2', 'studying at', c.x + cardW / 2, cy + 225, { size: 25, weight: 600, col: INK, alpha: cardAlpha });
+      drawTextClaimed('s3_fw_quote3', 'CU Library..."', c.x + cardW / 2, cy + 265, { size: 25, weight: 600, col: MAROON, alpha: cardAlpha });
+
+      // Animated Likes pill
+      const likeBounce = 1 + 0.16 * Math.sin(clamp(prog(lt, 2.3, 2.75)) * Math.PI);
+      const likesNum = lt < 2.35 ? 127 : 128;
+      ctx.save();
+      ctx.translate(c.x + cardW / 2, cy + 455);
+      ctx.scale(likeBounce, likeBounce);
+      fillStrokeRoundRect(-95, -28, 190, 56, 28, WHITE, INK, 2.5);
+      drawHeartIcon(-45, 0, 15, CORAL, INK, 2);
+      ctx.restore();
+      drawTextClaimed('s3_fw_likes', `${likesNum} Likes`, c.x + cardW / 2 + 20, cy + 455, {
+        size: 22, weight: 600, col: INK, alpha: cardAlpha,
+      });
+
+      drawTextClaimed('s3_fw_sub', '870+ notes & polls', c.x + cardW / 2, cy + 565, {
+        size: 21, weight: 500, col: MUTED, alpha: cardAlpha,
+      });
+    } else if (idx === 1) {
+      // Music Wall Card Content: Spinning Vinyl Disc + Floating Music Note Sticker
+      const spin = t * 1.4;
+      const vx = c.x + cardW / 2, vy = cy + 230;
+      ctx.save();
+      ctx.globalAlpha = cardAlpha;
+      ctx.translate(vx, vy);
+      ctx.rotate(spin);
+      ctx.beginPath(); ctx.arc(0, 0, 102, 0, Math.PI * 2); ctx.fillStyle = INK; ctx.fill();
+      ctx.strokeStyle = MUTED; ctx.lineWidth = 2; ctx.setLineDash([28, 18]);
+      ctx.beginPath(); ctx.arc(0, 0, 78, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 58, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(0, 0, 38, 0, Math.PI * 2); ctx.fillStyle = SUN; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fillStyle = MAROON; ctx.fill(); ctx.stroke();
+      ctx.restore();
+      claim('s3_vinyl', 'keep', vx - 105, vy - 105, 210, 210);
+
+      // Green floating note sticker below vinyl
+      const noteY = cy + 415 + Math.sin(t * 4) * 5;
+      drawLayeredCard('s3_mw_pill', c.x + 34, noteY, cardW - 68, 56, 28, GRASS, { alpha: cardAlpha, lw: 2.5 });
+      drawNoteIcon(c.x + 76, noteY + 28, 18, INK);
+      drawTextClaimed('s3_mw_song', 'Dedicate Song', c.x + 170, noteY + 28, {
+        size: 20, weight: 600, col: INK, alpha: cardAlpha,
+      });
+
+      drawTextClaimed('s3_mw_sub', 'Audio & synced lyrics', c.x + cardW / 2, cy + 565, {
+        size: 21, weight: 500, col: MUTED, alpha: cardAlpha,
+      });
+    } else {
+      // Campus Games Card Content: Live Connect-4 Mini Board dropping a disc
+      const gx = c.x + 34, gy = cy + 125, gw = cardW - 68, gh = 220;
+      drawLayeredCard('s3_gm_board', gx, gy, gw, gh, 26, MAROON, { alpha: cardAlpha, lw: 2.5 });
+      const cols = 4, rows = 4, cellW = gw / cols, cellH = gh / rows;
+      const preset = [
+        [0, 0, 0, 0],
+        [0, 0, 2, 0],
+        [1, 0, 1, 2],
+        [2, 1, 2, 1],
+      ];
+      const dropP = easeOut(prog(lt, 1.65, 2.0));
+      for (let r = 0; r < rows; r++) {
+        for (let cl = 0; cl < cols; cl++) {
+          const dcx = gx + (cl + 0.5) * cellW;
+          const dcy = gy + (r + 0.5) * cellH;
+          const v = preset[r][cl];
+          ctx.beginPath();
+          ctx.arc(dcx, dcy, 17, 0, Math.PI * 2);
+          ctx.fillStyle = v === 1 ? CORAL : v === 2 ? SUN : CREAM;
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = INK;
+          ctx.stroke();
+        }
+      }
+      // Animated dropping disc in col 1, row 2
+      if (dropP > 0.01) {
+        const dy = lerp(gy - 10, gy + 2.5 * cellH, dropP);
+        ctx.beginPath();
+        ctx.arc(gx + 1.5 * cellW, dy, 17, 0, Math.PI * 2);
+        ctx.fillStyle = CORAL;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+      }
+
+      drawLayeredCard('s3_gm_pill', c.x + 34, cy + 390, cardW - 68, 56, 28, SAND, { alpha: cardAlpha, lw: 2 });
+      drawTextClaimed('s3_gm_turn', 'LIVE 2-PLAYER TURN', c.x + cardW / 2, cy + 418, {
+        size: 18, weight: 600, col: INK, alpha: cardAlpha,
+      });
+      drawTextClaimed('s3_gm_sub', 'Connect 4 · RPS · TTT', c.x + cardW / 2, cy + 565, {
+        size: 21, weight: 500, col: MUTED, alpha: cardAlpha,
+      });
+    }
+    ctx.restore();
+  });
+}
+
+// ---------- Scene 4 (10.0s - 14.0s): LOUDSPEAKER + LIVE REACTIONS ----------
+function drawScene4(t) {
+  const lt = t - b(20);
+  const titleP = easeOut(prog(lt, 0.05, 0.45));
+  drawLayeredCard('s4_tag', 84, 142, 260, 42, 21, CORAL, { alpha: titleP, lw: 2 });
+  drawTextClaimed('s4_tag_txt', 'CAMPUS LOUDSPEAKER', 214, 163, {
+    size: 16, weight: 600, col: INK, alpha: titleP,
+  });
+  drawTextClaimed('s4_title', 'Broadcast live to everyone.', 84, 232, {
+    size: 58, weight: 600, align: 'left', col: INK, alpha: titleP, letterSpacing: -2.2,
+  });
+
+  // Hero Maroon Live Loudspeaker Card (matching redesigned LoudspeakerLiveBanner!)
+  const banP = backOut(prog(lt, 0.18, 0.65), 1.3);
+  const bx = 84, by = lerp(380, 315, banP), bw = 912, bh = 250;
+  drawLayeredCard('s4_banner', bx, by, bw, bh, 42, MAROON, {
+    offsetCol: SUN, offsetX: 10, offsetY: 12, alpha: banP, lw: 3,
+  });
+
+  // Secondary Meta Row inside banner
+  fillStrokeRoundRect(bx + 38, by + 34, 88, 34, 17, 'rgba(255,255,255,0.16)', null, 0);
+  ctx.beginPath(); ctx.arc(bx + 58, by + 51, 5.5, 0, Math.PI * 2); ctx.fillStyle = CORAL; ctx.fill();
+  drawTextClaimed('s4_live', 'LIVE', bx + 93, by + 51, {
+    size: 16, weight: 600, col: WHITE, alpha: banP,
+  });
+  drawTextClaimed('s4_meta', 'College of Computer Studies · @CapiOwl', bx + 144, by + 51, {
+    size: 20, weight: 500, align: 'left', col: 'rgba(255,255,255,0.85)', alpha: banP,
+  });
+
+  // Emphasized Main Broadcast Text
+  drawTextClaimed('s4_msg', 'Good luck sa midterms, Stallions! Padayon!', bx + 38, by + 128, {
+    size: 38, weight: 600, align: 'left', col: WHITE, alpha: banP,
+  });
+
+  // Clean borderless reaction pill inside bottom-left of banner
+  const fireCount = 42 + (lt > 1.05 ? 1 : 0) + (lt > 1.65 ? 1 : 0);
+  const heartCount = 38 + (lt > 1.65 ? 1 : 0);
+  fillStrokeRoundRect(bx + 38, by + 174, 340, 50, 25, 'rgba(255,255,255,0.16)', null, 0);
+  drawFlameIcon(bx + 76, by + 199, 16, CORAL);
+  drawTextClaimed('s4_react_f', String(fireCount), bx + 112, by + 199, {
+    size: 22, weight: 600, col: WHITE, alpha: banP,
+  });
+  drawHeartIcon(bx + 186, by + 199, 13, CORAL, WHITE, 1.5);
+  drawTextClaimed('s4_react_h', String(heartCount), bx + 220, by + 199, {
+    size: 22, weight: 600, col: WHITE, alpha: banP,
+  });
+  fillStrokeRoundRect(bx + 266, by + 181, 96, 36, 18, 'rgba(255,255,255,0.2)', null, 0);
+  drawTextClaimed('s4_timer', '00:29', bx + 314, by + 199, {
+    size: 18, weight: 600, col: WHITE, alpha: banP,
+  });
+
+  // Floating reaction burst stickers rising cleanly in top-right open zone above banner
+  const bursts = [
+    { kind: 'flame', x: 785, t0: 1.00 },
+    { kind: 'heart', x: 865, t0: 1.55 },
+    { kind: 'flame', x: 945, t0: 2.15 },
+  ];
+  bursts.forEach((bu, idx) => {
+    const bp = prog(lt, bu.t0, bu.t0 + 1.25);
+    if (bp > 0.01 && bp < 1) {
+      const bY = lerp(310, 175, easeOut(bp));
+      const bA = bp < 0.2 ? bp * 5 : 1 - prog(bp, 0.65, 1);
+      ctx.save();
+      ctx.globalAlpha = bA;
+      ctx.translate(bu.x + Math.sin(bp * 5 + idx) * 8, bY);
+      ctx.beginPath(); ctx.arc(0, 0, 26, 0, Math.PI * 2); ctx.fillStyle = WHITE; ctx.fill();
+      if (bu.kind === 'flame') drawFlameIcon(0, 0, 18, CORAL);
+      else drawHeartIcon(0, 0, 14, CORAL, INK, 2);
+      ctx.restore();
+    }
+  });
+
+  // Bottom 2 Retention Cards: Daily Streak + Kept Connections
+  const botP = easeOut(prog(lt, 1.75, 2.35));
+  const bY = lerp(700, 628, botP);
+  drawLayeredCard('s4_streak_card', 84, bY, 440, 320, 44, WHITE, {
+    offsetCol: GRASS, offsetX: 8, offsetY: 10, alpha: botP, lw: 3,
+  });
+  drawFlameIcon(154, bY + 90, 34, CORAL);
+  drawTextClaimed('s4_st_h', 'Keep Streaks Alive', 118, bY + 178, {
+    size: 32, weight: 600, align: 'left', col: INK, alpha: botP,
+  });
+  drawTextClaimed('s4_st_p', 'Daily campus check-ins & milestones', 118, bY + 235, {
+    size: 22, weight: 500, align: 'left', col: MUTED, alpha: botP,
+  });
+
+  drawLayeredCard('s4_keep_card', 556, bY, 440, 320, 44, WHITE, {
+    offsetCol: SKY, offsetX: 8, offsetY: 10, alpha: botP, lw: 3,
+  });
+  drawHeartIcon(626, bY + 90, 28, SKY, INK, 2.5);
+  drawTextClaimed('s4_kp_h', 'Keep Connections', 590, bY + 178, {
+    size: 32, weight: 600, align: 'left', col: INK, alpha: botP,
+  });
+  drawTextClaimed('s4_kp_p', 'Add friends after a great vibe chat', 590, bY + 235, {
+    size: 22, weight: 500, align: 'left', col: MUTED, alpha: botP,
+  });
+}
+
+// ---------- Scene 5 (14.0s - 16.0s): ZERO LOGINS BREAK ----------
+function drawScene5(t) {
+  const lt = t - b(28);
+  const cardP = easeOut(prog(lt, 0.05, 0.45));
+  drawLayeredCard('s5_card', 84, 195, 912, 710, 56, SAND, {
+    offsetCol: MAROON, offsetX: 14, offsetY: 14, alpha: cardP, lw: 3,
+  });
+
+  drawTextClaimed('s5_kicker', 'STUDENT PRIVACY GUARANTEE', W / 2, 285, {
+    size: 22, weight: 600, col: MAROON, alpha: cardP, letterSpacing: 2,
+  });
+  drawTextClaimed('s5_h1', 'No Student IDs.', W / 2, 395, {
+    size: 84, weight: 600, col: INK, alpha: cardP, letterSpacing: -3.2,
+  });
+  drawTextClaimed('s5_h2', 'No Portal Logins.', W / 2, 495, {
+    size: 84, weight: 600, col: INK, alpha: cardP, letterSpacing: -3.2,
+  });
+
+  // Impact stamp lands cleanly at 14.70s (lt = 0.70s)
+  const stampP = prog(lt, 0.65, 0.92);
+  if (stampP > 0.01) {
+    const sc = lerp(1.9, 1.0, backOut(stampP, 1.4));
+    ctx.save();
+    ctx.globalAlpha = easeOut(stampP * 2);
+    ctx.translate(W / 2, 700);
+    ctx.rotate(-0.04);
+    ctx.scale(sc, sc);
+    fillStrokeRoundRect(-295, -72, 590, 144, 44, WHITE, MAROON, 4);
+    drawShieldIcon(-200, 0, 34, GRASS);
+    ctx.font = `600 36px ${FONT_STACK}`;
+    ctx.fillStyle = MAROON;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ZERO DATA HARVESTED', 30, 0);
+    ctx.restore();
+    claim('s5_stamp_txt', 'text', W / 2 - 220, 650, 460, 100);
+  }
+}
+
+// ---------- Scene 6 (16.0s - 20.0s): FINALE & CTA HOLD ----------
+function drawScene6(t) {
+  const lt = t - b(32);
+  const trioP = backOut(prog(lt, 0.12, 0.75), 1.3);
+  const settled = lt > 2.0 ? 1 : 0; // dead-still last 2 seconds for crisp CTA readability
+  const breath = settled ? 0 : Math.sin(t * 3.5) * 3;
+
+  // Paper-cut student trio standing behind main card
+  const ty = lerp(420, 295, trioP) + breath;
+  drawPaperStudent(300, ty + 18, 1.45, 'green', { wave: settled ? 0.6 : t * 5, alpha: trioP });
+  drawPaperStudent(515, ty, 1.65, 'sky', { alpha: trioP });
+  drawPaperStudent(765, ty + 18, 1.45, 'coral', { alpha: trioP });
+  claim('s6_trio', 'keep', 190, ty - 95, 700, 180);
+
+  // Main White Editorial End Card
+  const cardP = easeOut(prog(lt, 0.25, 0.85));
+  const cy = lerp(440, 388, cardP);
+  drawLayeredCard('s6_card', 96, cy, 888, 560, 56, WHITE, {
+    offsetCol: SUN, offsetX: 12, offsetY: 14, alpha: cardP, lw: 3,
+  });
+
+  drawCoinMascot(W / 2, cy + 92, 92, 10, cardP);
+  claim('s6_coin', 'keep', W / 2 - 52, cy + 44, 104, 96);
+
+  drawTextClaimed('s6_brand', 'CapiTalk', W / 2, cy + 205, {
+    size: 92, weight: 600, col: INK, alpha: cardP, letterSpacing: -3.5,
+  });
+  drawTextClaimed('s6_tag', "Capitol University's Anonymous Space", W / 2, cy + 286, {
+    size: 31, weight: 500, col: MUTED, alpha: cardP,
+  });
+
+  // Ghost CTA Pill with Embedded Sky Pop Arrow Circle (exact DESIGN.md pattern)
+  const ctaP = backOut(prog(lt, 1.05, 1.55), 1.35);
+  if (ctaP > 0.01) {
+    const bw = 430, bh = 86, bx = W / 2 - bw / 2, by = cy + 355;
+    drawLayeredCard('s6_cta', bx, by, bw, bh, 43, WHITE, { alpha: ctaP, lw: 3 });
+    drawTextClaimed('s6_cta_txt', 'Start Matching Now', bx + 185, by + bh / 2, {
+      size: 29, weight: 600, col: INK, alpha: ctaP,
+    });
+    drawArrowCircle(bx + bw - 48, by + bh / 2, 28, SKY);
+  }
+
+  drawTextClaimed('s6_url', 'Anonymous Chat · Freedom Wall · Music Wall · Games', W / 2, cy + 498, {
+    size: 20, weight: 500, col: INK, alpha: cardP * 0.72,
+  });
+}
+
+function draw(frame) {
+  const t = frame / FPS;
+  LAYOUT = [];
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.filter = 'none';
+  ctx.globalAlpha = 1;
+  ctx.drawImage(paper, 0, 0);
+
+  const shot = SHOTS.find(s => t >= s.from && t < s.to) || SHOTS[SHOTS.length - 1];
+  withCamera(shot.cam(t), () => {
+    if (t < b(4))       drawScene1(t);
+    else if (t < b(12)) drawScene2(t);
+    else if (t < b(20)) drawScene3(t);
+    else if (t < b(28)) drawScene4(t);
+    else if (t < b(32)) drawScene5(t);
+    else                drawScene6(t);
+  });
+
+  drawHeaderChrome(t);
+  window.LAYOUT = LAYOUT;
+}
+
+window.draw = draw;
+window.FRAMES = FRAMES;
+window.FPS = FPS;
+window.CUES = SHOTS.slice(1).map(s => s.from);
+
+// ---------- Embedded Soundtrack (groove.js tuned to keys/bright for CapiTalk) ----------
+const HARMONY = {
+  // Bright major campus vibe in D major (key: +2)
+  bright: [[60, 64, 67], [65, 69, 72], [67, 71, 74], [60, 64, 67]],
+};
+function buildGroove(ac, { dur, bpm = 120, sections, events = [], kit = 'keys', harmony = 'bright', key = 2, gain = 0.85, sfxGain = 0.60 } = {}) {
+  const chords = HARMONY[harmony].map(c => c.map(m => m + key));
+  const T0 = ac.currentTime + (ac instanceof OfflineAudioContext ? 0 : 0.05), BEAT = 60 / bpm;
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  const out = ac.createDynamicsCompressor(); out.threshold.value = -12; out.ratio.value = 3; out.connect(ac.destination);
+  const master = ac.createGain(); master.gain.value = gain; master.connect(out);
+  const M = ac.createGain(), X = ac.createGain(); M.connect(master); X.connect(master); X.gain.value = sfxGain;
+  const rev = ac.createConvolver(), wet = ac.createGain(); wet.gain.value = 0.22; rev.connect(wet); wet.connect(master); M.connect(rev); X.connect(rev);
+  {
+    const n = Math.round(ac.sampleRate * 1.6), ir = ac.createBuffer(2, n, ac.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c); let s = 99 + c;
+      for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; d[i] = (s / 0x7fffffff * 2 - 1) * Math.pow(1 - i / n, 3); }
+    }
+    rev.buffer = ir;
+  }
+  const noise = (() => {
+    const n = ac.sampleRate, buf = ac.createBuffer(1, n, n), d = buf.getChannelData(0); let s = 7;
+    for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; d[i] = s / 0x7fffffff * 2 - 1; }
+    return buf;
+  })();
+  const env = (g, t, a, peak, decay) => { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.setTargetAtTime(0, t + a, decay); };
+  function osc(bus, t, type, f, peak, a, decay, f2, glide = 0.05, pan = 0) {
+    const o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + glide);
+    p.pan.value = pan; env(g, t, a, peak, decay);
+    o.connect(g); g.connect(p); p.connect(bus);
+    o.start(t); o.stop(t + a + decay * 7);
+  }
+  function hiss(bus, t, type, f, q, peak, a, decay, f2, glide = 0.1, pan = 0) {
+    const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain(), p = ac.createStereoPanner();
+    s.buffer = noise; fl.type = type; fl.frequency.setValueAtTime(f, t);
+    if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + glide);
+    fl.Q.value = q; p.pan.value = pan; env(g, t, a, peak, decay);
+    s.connect(fl); fl.connect(g); g.connect(p); p.connect(bus);
+    s.start(t, (t * 7.3) % 0.5); s.stop(t + a + decay * 7);
+  }
+  const soft = 0.55;
+  const kick = (t, a = 0.8) => osc(M, t, 'sine', 112, a * soft, 0.002, 0.10, 52, 0.1);
+  const clap = (t, v = 1) => hiss(M, t, 'lowpass', 3000, 0.7, 0.18 * v, 0.01, 0.12);
+  const hat = (t, a = 0.11) => hiss(M, t, 'bandpass', 6000, 1.2, a * 0.45, 0.01, 0.045, null, 0, 0.3);
+  const bass = (t, m, len) => {
+    const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+    o.type = 'sine'; o.frequency.value = hz(m);
+    f.type = 'lowpass'; f.frequency.value = 900;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.14, t + 0.015);
+    g.gain.setTargetAtTime(0, t + len * 0.7, 0.05);
+    o.connect(f); f.connect(g); g.connect(M); o.start(t); o.stop(t + len + 0.4);
+  };
+  const pluck = (t, m, a = 0.12, pan = 0) => {
+    osc(M, t, 'sine', hz(m), a * 1.1, 0.004, 0.5, null, 0, pan);
+    osc(M, t, 'sine', hz(m) * 2.01, a * 0.35, 0.002, 0.18, null, 0, pan);
+    osc(M, t, 'sine', hz(m) * 3.98, a * 0.12, 0.001, 0.06, null, 0, pan);
+  };
+  const pad = (t, notes, len, a = 0.045) => notes.forEach((m, i) => {
+    const o = ac.createOscillator(), g = ac.createGain(), f = ac.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.value = hz(m); o.detune.value = (i - 1) * 9;
+    f.type = 'lowpass'; f.frequency.value = 1400;
+    const pk = a * 0.5, at = 0.7;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(pk, t + at);
+    g.gain.setValueAtTime(pk, t + len - 0.3); g.gain.linearRampToValueAtTime(0, t + len + 0.2);
+    o.connect(f); f.connect(g); g.connect(M); o.start(t); o.stop(t + len + 0.3);
+  });
+  const bars = Math.ceil(dur / (4 * BEAT)); let prevL = [];
+  for (let bar = 0; bar < bars; bar++) {
+    const sec = sections.find(([a, e]) => bar >= a && bar < e);
+    if (!sec) { prevL = []; continue; }
+    const L = sec[2], t0 = T0 + bar * 4 * BEAT, ch = chords[bar % chords.length];
+    const fresh = n => L.includes(n) && !prevL.includes(n) && bar > 0;
+    const kv = (fresh('kick4') || fresh('kick2')) && !prevL.some(x => x.startsWith('kick')) ? 0.5 : 1;
+    const cv = fresh('clap') ? 0.6 : 1;
+    if (L.includes('pad')) pad(t0, ch.map(m => m + 12), 4 * BEAT);
+    for (let s = 0; s < 16; s++) {
+      const t = t0 + s * BEAT / 4, on = s % 4 === 0, beat = s / 4;
+      if (L.includes('kick4') && on) kick(t, 0.85 * kv);
+      if (L.includes('kick2') && (s === 0 || s === 8)) kick(t, 0.55 * kv);
+      if (L.includes('clap') && (s === 4 || s === 12)) clap(t, cv);
+      if (L.includes('hat8') && s % 2 === 0 && !on) hat(t);
+      if (L.includes('bassHalf') && (s === 0 || s === 8)) bass(t, ch[0] - 24, 2 * BEAT);
+      if (L.includes('lead')) pluck(t, [ch[0], ch[1], ch[2], ch[1] + 12][s % 4] + 12, 0.07, s % 2 ? 0.3 : -0.3);
+      if (L.includes('pluck') && on) pluck(t, [ch[2], ch[1], ch[0], ch[1]][beat] + 12, 0.1);
+    }
+    prevL = L;
+  }
+  const FX = {
+    click: t => hiss(X, t, 'highpass', 3000, 0.7, 0.09, 0.001, 0.012),
+    clack: t => { hiss(X, t, 'bandpass', 2200, 1, 0.22, 0.001, 0.03); osc(X, t, 'sine', 120, 0.22, 0.002, 0.05); },
+    ding: t => { osc(X, t, 'sine', 1568, 0.2, 0.002, 0.35); osc(X, t, 'sine', 2349, 0.08, 0.002, 0.2); },
+    pop: t => osc(X, t, 'sine', 500, 0.26, 0.002, 0.06, 900, 0.05),
+    popLow: (t, i = 0) => osc(X, t, 'sine', 220 + i * 40, 0.26, 0.002, 0.08, 420 + i * 60, 0.06, i % 2 ? 0.4 : -0.4),
+    swish: t => hiss(X, t, 'bandpass', 1200, 2, 0.16, 0.03, 0.08, 2500, 0.12),
+    thud: t => { osc(X, t, 'sine', 110, 0.42, 0.002, 0.12, 40, 0.12); hiss(X, t, 'lowpass', 400, 1, 0.16, 0.002, 0.06); },
+    flag: t => { hiss(X, t, 'bandpass', 1800, 1.5, 0.18, 0.01, 0.06); osc(X, t + 0.05, 'sine', 1319, 0.18, 0.002, 0.3); osc(X, t + 0.12, 'sine', 1760, 0.18, 0.002, 0.4); },
+    notify: t => { osc(X, t, 'sine', 1319, 0.22, 0.002, 0.25); osc(X, t + 0.1, 'sine', 1976, 0.2, 0.002, 0.35); },
+  };
+  for (const [t, name, arg] of events) {
+    if (FX[name]) FX[name](T0 + t, arg);
+  }
+  master.gain.setValueAtTime(gain, T0 + dur - 1.0);
+  master.gain.linearRampToValueAtTime(0, T0 + dur);
+}
+
+window.SCORE = ac => buildGroove(ac, { dur: DUR, bpm: BPM, sections: SECTIONS, events: EVENTS });
+
+if (!new URLSearchParams(location.search).has('render')) {
+  let start = performance.now();
+  const loop = () => {
+    draw(Math.floor(((performance.now() - start) / 1000) * FPS) % FRAMES);
+    requestAnimationFrame(loop);
+  };
+  loop();
+  addEventListener('click', () => {
+    const h = document.getElementById('hint');
+    if (h) h.style.display = 'none';
+    if (window.SCORE) {
+      const ac = new AudioContext();
+      window.SCORE(ac);
+      start = performance.now() + 50;
+    }
+  }, { once: true });
+}
+</script>
+</body>
+</html>

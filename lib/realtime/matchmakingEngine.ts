@@ -5,7 +5,7 @@ import { BOT_PARTNERS } from '../constants';
 import { roomManager } from './roomManager';
 import { db, isFirebaseConfigured, COLLECTIONS } from '../firebase/client';
 import { getAdminToken, purgeLegacyAdminKeys } from '../auth/adminAuth';
-import { collection, deleteDoc, doc, limit, onSnapshot, query, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 
 export interface MatchPayload {
   roomId: string;
@@ -17,6 +17,10 @@ type MatchFoundCallback = (match: MatchPayload) => void;
 
 const STORAGE_QUEUE_KEY = 'capitalk_shared_queue_v4';
 const STORAGE_MATCH_KEY = 'capitalk_shared_matches_v4';
+const QUEUE_HEARTBEAT_MS = 4500;
+const QUEUE_STALE_MS = 14000;
+const ROOM_FRESH_WINDOW_MS = 20000;
+const RECENT_RELAXATION_MS = 3000;
 
 export function getWsUrl(): string | null {
   if (process.env.NEXT_PUBLIC_WS_URL) {
@@ -44,12 +48,24 @@ class MatchmakingEngine {
   private botFallbackTimer: NodeJS.Timeout | null = null;
   private firestoreQueueUnsub: (() => void) | null = null;
   private firestoreMatchUnsub: (() => void) | null = null;
+  private firestoreHeartbeatTimer: NodeJS.Timeout | null = null;
+  private recentRelaxTimer: NodeJS.Timeout | null = null;
+  private latestQueueDocs: any[] = [];
+  private firestoreEvaluateFn: ((docs: any[]) => void) | null = null;
+  private queueJoinedAtMs = 0;
   private isSearching = false;
   private pingInterval: NodeJS.Timeout | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => this.handleStorageEvent(e));
+      const cleanupOnLeave = () => {
+        if (this.isSearching && this.currentUser) {
+          this.leaveQueue(this.currentUser.id);
+        }
+      };
+      window.addEventListener('beforeunload', cleanupOnLeave);
+      window.addEventListener('pagehide', cleanupOnLeave);
     }
   }
 
@@ -445,11 +461,21 @@ class MatchmakingEngine {
       Boolean(getAdminToken()) ||
       user.is_admin === true
     );
-    const sanitizedUser: UserProfile = { ...user, is_admin: isAdmin };
+    const sanitizedUser: UserProfile = {
+      ...user,
+      is_admin: isAdmin,
+      ...(user.skipped_partner_ids ? { skipped_partner_ids: user.skipped_partner_ids.slice(0, 500) } : {}),
+    };
     this.currentUser = sanitizedUser;
     this.currentFilter = filter;
-    this.recentPartnerIds = Array.isArray(recentPartnerIds) ? recentPartnerIds : [];
+    this.recentPartnerIds = Array.isArray(recentPartnerIds) ? [...recentPartnerIds].slice(0, 500) : [];
+    this.queueJoinedAtMs = Date.now();
     this.isSearching = true;
+
+    if (this.recentRelaxTimer) {
+      clearTimeout(this.recentRelaxTimer);
+      this.recentRelaxTimer = null;
+    }
 
     const wsUrl = getWsUrl();
 
@@ -459,7 +485,7 @@ class MatchmakingEngine {
       let blockedUserIds: string[] = [];
       try {
         const storeState = require('../store/useChatStore').useChatStore.getState();
-        blockedUserIds = [...(storeState.blockedUserIds || []), ...(storeState.bannedUserIds || [])];
+        blockedUserIds = [...(storeState.blockedUserIds || []), ...(storeState.bannedUserIds || [])].slice(0, 500);
       } catch (e) {}
 
       setDoc(
@@ -468,7 +494,7 @@ class MatchmakingEngine {
           id: sanitizedUser.id,
           user_id: sanitizedUser.id,
           filter: dbFilter,
-          searching_since: new Date().toISOString(),
+          searching_since: serverTimestamp(),
           ...(wsUrl ? {} : {
             user: sanitizedUser,
             raw_filter: filter,
@@ -501,6 +527,31 @@ class MatchmakingEngine {
       }
     }, 1000);
 
+    // 4. After 3s preloader finishes, drop only queue-level skip history so any non-blocked match works mutually
+    this.recentRelaxTimer = setTimeout(() => {
+      this.recentRelaxTimer = null;
+      if (!this.isSearching || this.currentUser?.id !== sanitizedUser.id) return;
+
+      const hadRecentPartners = this.recentPartnerIds.length > 0;
+      this.recentPartnerIds = [];
+
+      if (hadRecentPartners) {
+        this.syncToLocalStorage(sanitizedUser, filter);
+        if (isFirebaseConfigured && db && !wsUrl) {
+          updateDoc(doc(db, COLLECTIONS.QUEUE, sanitizedUser.id), {
+            recent_partner_ids: [],
+            searching_since: serverTimestamp(),
+          }).catch(() => {});
+          this.resetFirestoreHeartbeat(sanitizedUser.id);
+          if (this.firestoreEvaluateFn) {
+            this.firestoreEvaluateFn(this.latestQueueDocs);
+          }
+        }
+      }
+
+      this.scanLocalStorageQueue(sanitizedUser, filter);
+    }, RECENT_RELAXATION_MS);
+
     if (this.botFallbackTimer) clearTimeout(this.botFallbackTimer);
   }
 
@@ -508,70 +559,146 @@ class MatchmakingEngine {
     if (!db) return;
     this.cleanupFirestoreQueue();
 
-    try {
-      const qRef = query(collection(db, COLLECTIONS.QUEUE), limit(25));
-      this.firestoreQueueUnsub = onSnapshot(qRef, (snap) => {
-        if (!this.isSearching || !db) return;
-        const candidates: {
-          user: UserProfile;
-          filter: QueueFilter;
-          blockedUserIds?: string[];
-          recentPartnerIds?: string[];
-        }[] = [];
+    const candidateProfiles = new Map<string, UserProfile>();
+    const candidateSnapshotAt = new Map<string, number>();
 
-        snap.forEach((docSnap) => {
-          const data = docSnap.data();
-          if (data?.user && data.user.id !== user.id) {
-            candidates.push({
-              user: data.user,
-              filter: data.raw_filter || data.filter || 'anyone',
-              blockedUserIds: data.blocked_user_ids,
-              recentPartnerIds: data.recent_partner_ids,
-            });
-          }
-        });
+    const evaluateQueueDocs = (docs: any[]) => {
+      if (!this.isSearching || !db) return;
+      const now = Date.now();
+      const candidates: {
+        user: UserProfile;
+        filter: QueueFilter;
+        blockedUserIds?: string[];
+        recentPartnerIds?: string[];
+      }[] = [];
 
-        const partner = candidates.find((c) =>
-          this.filterMatches(filter, c.filter, user, c.user, c.blockedUserIds, c.recentPartnerIds)
-        );
+      docs.forEach((docSnap) => {
+        const data = docSnap.data();
+        if (!data?.user || data.user.id === user.id) return;
+        if (data.user.status === 'offline') return;
 
-        if (partner && user.id < partner.user.id) {
-          const roomId = 'room_' + Math.random().toString(36).substring(2, 9);
-          const matchPayload: MatchPayload = {
-            roomId,
-            userOne: user,
-            userTwo: partner.user,
-          };
-
-          setDoc(doc(db, COLLECTIONS.CHAT_ROOMS, roomId), {
-            id: roomId,
-            user_one: user.id,
-            user_two: partner.user.id,
-            status: 'active',
-            started_at: new Date().toISOString(),
-            ended_at: null,
-          }).catch(() => {});
-
-          deleteDoc(doc(db, COLLECTIONS.QUEUE, user.id)).catch(() => {});
-          deleteDoc(doc(db, COLLECTIONS.QUEUE, partner.user.id)).catch(() => {});
-
-          this.notifyMatchFound(matchPayload);
+        const rawTs = data.searching_since;
+        let tsMs = 0;
+        if (rawTs && typeof rawTs.toMillis === 'function') {
+          tsMs = rawTs.toMillis();
+        } else if (typeof rawTs === 'string') {
+          tsMs = Date.parse(rawTs) || 0;
         }
+
+        // Ignore & clean zombie queue entries left behind by disconnected tabs
+        const isClockLikelySynced = tsMs > 0 && Math.abs(now - tsMs) < 120000;
+        if (isClockLikelySynced && now - tsMs > QUEUE_STALE_MS) {
+          deleteDoc(doc(db!, COLLECTIONS.QUEUE, docSnap.id)).catch(() => {});
+          return;
+        }
+        if (!tsMs) {
+          const seenAt = candidateSnapshotAt.get(docSnap.id) ?? now;
+          candidateSnapshotAt.set(docSnap.id, seenAt);
+          if (now - seenAt > QUEUE_STALE_MS) return;
+        } else if (now - tsMs > QUEUE_STALE_MS && Math.abs(now - tsMs) <= 120000) {
+          return;
+        } else if (tsMs < now - QUEUE_STALE_MS) {
+          // Far-stale doc (>2m old or clock behind >2m): prune if >1h old
+          if (now - tsMs > 3600000) {
+            deleteDoc(doc(db!, COLLECTIONS.QUEUE, docSnap.id)).catch(() => {});
+            return;
+          }
+        }
+
+        candidateProfiles.set(data.user.id, data.user);
+        candidates.push({
+          user: data.user,
+          filter: data.raw_filter || data.filter || 'anyone',
+          blockedUserIds: data.blocked_user_ids,
+          recentPartnerIds: data.recent_partner_ids,
+        });
       });
 
-      const roomsRef = query(collection(db, COLLECTIONS.CHAT_ROOMS), limit(15));
+      const partner = candidates.find((c) =>
+        this.filterMatches(filter, c.filter, user, c.user, c.blockedUserIds, c.recentPartnerIds)
+      );
+
+      if (partner && user.id < partner.user.id) {
+        const roomId = 'room_' + Math.random().toString(36).substring(2, 9);
+        const matchPayload: MatchPayload = {
+          roomId,
+          userOne: user,
+          userTwo: partner.user,
+        };
+
+        setDoc(doc(db, COLLECTIONS.CHAT_ROOMS, roomId), {
+          id: roomId,
+          user_one: user.id,
+          user_two: partner.user.id,
+          status: 'active',
+          started_at: new Date().toISOString(),
+          ended_at: null,
+        }).catch(() => {});
+
+        deleteDoc(doc(db, COLLECTIONS.QUEUE, user.id)).catch(() => {});
+        deleteDoc(doc(db, COLLECTIONS.QUEUE, partner.user.id)).catch(() => {});
+
+        this.notifyMatchFound(matchPayload);
+      }
+    };
+
+    try {
+      this.firestoreEvaluateFn = evaluateQueueDocs;
+      this.resetFirestoreHeartbeat(user.id);
+
+      const qRef = query(collection(db, COLLECTIONS.QUEUE), limit(100));
+      this.firestoreQueueUnsub = onSnapshot(qRef, (snap) => {
+        this.latestQueueDocs = snap.docs;
+        evaluateQueueDocs(snap.docs);
+      });
+
+      const roomsRef = query(
+        collection(db, COLLECTIONS.CHAT_ROOMS),
+        where('user_two', '==', user.id)
+      );
       this.firestoreMatchUnsub = onSnapshot(roomsRef, (snap) => {
         if (!this.isSearching) return;
         snap.docChanges().forEach((change) => {
-          if (change.type === 'added') {
-            const room = change.doc.data();
-            if (room?.status === 'active' && (room.user_one === user.id || room.user_two === user.id)) {
-              const partnerId = room.user_one === user.id ? room.user_two : room.user_one;
+          if (change.type !== 'added' && change.type !== 'modified') return;
+          const room = change.doc.data();
+          const startedAtMs = room?.started_at ? Date.parse(room.started_at) : 0;
+          if (
+            room?.status === 'active' &&
+            room.user_two === user.id &&
+            startedAtMs >= this.queueJoinedAtMs - ROOM_FRESH_WINDOW_MS
+          ) {
+            const partnerId = room.user_one;
+            const cachedPartner = candidateProfiles.get(partnerId);
+            if (cachedPartner) {
               this.notifyMatchFound({
                 roomId: room.id,
-                userOne: room.user_one === user.id ? user : { id: partnerId, username: 'Student', department: 'General' as any, status: 'in_chat' },
-                userTwo: room.user_two === user.id ? user : { id: partnerId, username: 'Student', department: 'General' as any, status: 'in_chat' },
+                userOne: cachedPartner,
+                userTwo: user,
               });
+              return;
+            }
+            if (db) {
+              getDoc(doc(db, COLLECTIONS.USERS, partnerId))
+                .then((pSnap) => {
+                  if (!this.isSearching) return;
+                  const pData = pSnap.exists() ? (pSnap.data() as UserProfile) : null;
+                  const partnerProfile: UserProfile = pData && pData.username
+                    ? { ...pData, id: partnerId, status: 'in_chat' }
+                    : { id: partnerId, username: 'Student', department: 'General' as any, status: 'in_chat' };
+                  this.notifyMatchFound({
+                    roomId: room.id,
+                    userOne: partnerProfile,
+                    userTwo: user,
+                  });
+                })
+                .catch(() => {
+                  if (!this.isSearching) return;
+                  this.notifyMatchFound({
+                    roomId: room.id,
+                    userOne: { id: partnerId, username: 'Student', department: 'General' as any, status: 'in_chat' },
+                    userTwo: user,
+                  });
+                });
             }
           }
         });
@@ -581,7 +708,25 @@ class MatchmakingEngine {
     }
   }
 
+  private resetFirestoreHeartbeat(userId: string) {
+    if (this.firestoreHeartbeatTimer) {
+      clearInterval(this.firestoreHeartbeatTimer);
+    }
+    this.firestoreHeartbeatTimer = setInterval(() => {
+      if (!this.isSearching || !db) return;
+      updateDoc(doc(db, COLLECTIONS.QUEUE, userId), {
+        searching_since: serverTimestamp(),
+      }).catch(() => {});
+    }, QUEUE_HEARTBEAT_MS);
+  }
+
   private cleanupFirestoreQueue() {
+    this.firestoreEvaluateFn = null;
+    this.latestQueueDocs = [];
+    if (this.firestoreHeartbeatTimer) {
+      clearInterval(this.firestoreHeartbeatTimer);
+      this.firestoreHeartbeatTimer = null;
+    }
     if (this.firestoreQueueUnsub) {
       try { this.firestoreQueueUnsub(); } catch (e) {}
       this.firestoreQueueUnsub = null;
@@ -598,13 +743,16 @@ class MatchmakingEngine {
     myUser: UserProfile,
     partnerUser: UserProfile,
     partnerBlockedUserIds?: string[],
-    partnerRecentPartnerIds?: string[]
+    partnerRecentPartnerIds?: string[],
+    relaxRecent = false
   ): boolean {
-    if (this.recentPartnerIds && Array.isArray(this.recentPartnerIds) && this.recentPartnerIds.includes(partnerUser.id)) {
-      return false;
-    }
-    if (partnerRecentPartnerIds && Array.isArray(partnerRecentPartnerIds) && partnerRecentPartnerIds.includes(myUser.id)) {
-      return false;
+    if (!relaxRecent) {
+      if (this.recentPartnerIds && Array.isArray(this.recentPartnerIds) && this.recentPartnerIds.includes(partnerUser.id)) {
+        return false;
+      }
+      if (partnerRecentPartnerIds && Array.isArray(partnerRecentPartnerIds) && partnerRecentPartnerIds.includes(myUser.id)) {
+        return false;
+      }
     }
 
     try {
@@ -643,9 +791,9 @@ class MatchmakingEngine {
       filtered.push({
         user,
         filter,
-        recentPartnerIds: this.recentPartnerIds || [],
-        blockedUserIds: [...(blockedUserIds || []), ...(bannedUserIds || [])],
-        joinedAt: now,
+        recentPartnerIds: (this.recentPartnerIds || []).slice(0, 500),
+        blockedUserIds: [...(blockedUserIds || []), ...(bannedUserIds || [])].slice(0, 500),
+        joinedAt: this.queueJoinedAtMs || now,
         lastHeartbeat: now,
       });
       localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(filtered));
@@ -670,12 +818,23 @@ class MatchmakingEngine {
       const raw = localStorage.getItem(STORAGE_QUEUE_KEY);
       const queueItems: any[] = raw ? JSON.parse(raw) : [];
       const now = Date.now();
-      const partner = queueItems.find(
-        (q) =>
-          q.user.id !== user.id &&
-          now - (q.lastHeartbeat || q.joinedAt) < 6000 &&
-          this.filterMatches(filter, q.filter, user, q.user, q.blockedUserIds, q.recentPartnerIds)
-      );
+      const myWaitedFallback = now - this.queueJoinedAtMs >= RECENT_RELAXATION_MS;
+      const partner = queueItems.find((q) => {
+        if (q.user.id === user.id || now - (q.lastHeartbeat || q.joinedAt) >= 6000) {
+          return false;
+        }
+        const partnerWaitedFallback =
+          typeof q.joinedAt === 'number' && now - q.joinedAt >= RECENT_RELAXATION_MS;
+        return this.filterMatches(
+          filter,
+          q.filter,
+          user,
+          q.user,
+          q.blockedUserIds,
+          q.recentPartnerIds,
+          myWaitedFallback && partnerWaitedFallback
+        );
+      });
 
       if (partner) {
         const matchPayload: MatchPayload = {
@@ -706,6 +865,10 @@ class MatchmakingEngine {
   private notifyMatchFound(match: MatchPayload) {
     this.isSearching = false;
     if (this.checkInterval) clearInterval(this.checkInterval);
+    if (this.recentRelaxTimer) {
+      clearTimeout(this.recentRelaxTimer);
+      this.recentRelaxTimer = null;
+    }
     if (this.botFallbackTimer) clearTimeout(this.botFallbackTimer);
 
     this.removeFromLocalStorage(match.userOne.id);
@@ -768,6 +931,10 @@ class MatchmakingEngine {
   public leaveQueue(userId: string) {
     this.isSearching = false;
     if (this.checkInterval) clearInterval(this.checkInterval);
+    if (this.recentRelaxTimer) {
+      clearTimeout(this.recentRelaxTimer);
+      this.recentRelaxTimer = null;
+    }
     if (this.botFallbackTimer) clearTimeout(this.botFallbackTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
 

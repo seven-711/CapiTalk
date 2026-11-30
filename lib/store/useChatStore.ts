@@ -27,7 +27,7 @@ import {
 } from 'firebase/firestore';
 import { checkProfanity } from '../utils/profanityFilter';
 import { getOrCreatePersistentUUID } from '../utils/uuid';
-import { getAdminToken, purgeLegacyAdminKeys } from '../auth/adminAuth';
+import { clearAdminToken, getAdminToken, purgeLegacyAdminKeys } from '../auth/adminAuth';
 import { playLoudspeakerChime } from '../utils/audioChime';
 
 let broadcastChannel: BroadcastChannel | null = null;
@@ -364,6 +364,7 @@ interface ChatStoreState {
   queueFilter: QueueFilter;
   setQueueFilter: (filter: QueueFilter) => void;
   searchingTimeSeconds: number;
+  searchStartedAtMs: number | null;
   isSearching: boolean;
   waitingCount: number;
 
@@ -403,6 +404,8 @@ interface ChatStoreState {
   reactToLoudspeaker: (emoji: 'fire' | 'heart' | 'clap' | 'horn') => void;
 
   actionToast: { type: 'block' | 'report' | 'announcement' | 'ban' | 'error' | 'info'; message: string } | null;
+  serverAdminConfigured: boolean;
+  requireNoteApproval: boolean;
   setActionToast: (toast: { type: 'block' | 'report' | 'announcement' | 'ban' | 'error' | 'info'; message: string } | null) => void;
   systemAnnouncement: { id: string; message: string; timestamp: string } | null;
   showQueueTimeoutModal: boolean;
@@ -438,6 +441,7 @@ interface ChatStoreState {
   addFreedomPost: (post: Omit<FreedomPost, 'id' | 'likes_count' | 'liked_by_users' | 'created_at'> & { id?: string }, honeypot?: string, deviceId?: string) => Promise<boolean>;
   deleteFreedomPost: (postId: string) => void;
   approveFreedomPost: (postId: string) => void;
+  approveFreedomPostsBatch: (postIds: string[]) => Promise<void>;
   likeFreedomPost: (postId: string) => void;
   voteFreedomPoll: (postId: string, optionId: string) => void;
   togglePinFreedomPost: (postId: string) => void;
@@ -446,6 +450,8 @@ interface ChatStoreState {
   addWallNotification: (notif: Omit<WallNotification, 'id' | 'created_at' | 'read'>) => void;
   fetchNotifications: () => Promise<void>;
   fetchAdminDashboardData: () => Promise<void>;
+  fetchFreedomWallSettings: () => Promise<void>;
+  setRequireNoteApproval: (enabled: boolean) => Promise<void>;
   markWallNotificationsAsRead: () => void;
   markSingleNotificationAsRead: (id: string) => void;
   clearWallNotifications: () => void;
@@ -683,6 +689,399 @@ export function mapDbRowToPost(row: any, existingLocal?: FreedomPost): FreedomPo
     poll_question: dbPollQuestion,
     poll_options: dbPollOptions,
   };
+}
+
+function persistFreedomWallState(posts: FreedomPost[], myPostIds?: string[]) {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(posts));
+      if (myPostIds) {
+        localStorage.setItem('capitalk_my_post_ids_v1', JSON.stringify(myPostIds));
+      }
+    } catch (e) {}
+  }
+  if (broadcastChannel) {
+    try {
+      broadcastChannel.postMessage({ type: 'FREEDOM_WALL_UPDATE', posts });
+    } catch (e) {}
+  }
+}
+
+function revertTargetedPosts(
+  currentPosts: FreedomPost[],
+  prevById: Map<string, FreedomPost>,
+  targetIds: Set<string>
+): FreedomPost[] {
+  const seen = new Set<string>();
+  const reverted = currentPosts.map((p) => {
+    seen.add(p.id);
+    if (targetIds.has(p.id) && prevById.has(p.id)) {
+      return prevById.get(p.id)!;
+    }
+    return p;
+  });
+  for (const id of targetIds) {
+    if (!seen.has(id) && prevById.has(id)) {
+      reverted.push(prevById.get(id)!);
+    }
+  }
+  return reverted.sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+}
+
+async function sendModerationRequest(body: Record<string, any>, adminToken: string | null) {
+  const res = await fetch('/api/freedom-wall/moderate', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(adminToken ? { 'x-admin-token': adminToken } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { res, data };
+}
+
+function handleModerationAuthFailure(
+  status: number,
+  setState: (partial: Partial<ChatStoreState>) => void
+) {
+  if (status === 401) clearAdminToken();
+  if (status === 503) setState({ serverAdminConfigured: false });
+}
+
+async function syncModerationMutation({
+  nextPosts,
+  prevPosts,
+  targetPostIds,
+  nextMyPostIds,
+  prevMyPostIds,
+  body,
+  requireAdmin,
+  successMessage,
+  getState,
+  setState,
+}: {
+  nextPosts: FreedomPost[];
+  prevPosts: FreedomPost[];
+  targetPostIds: string[];
+  nextMyPostIds?: string[];
+  prevMyPostIds?: string[];
+  body: Record<string, any>;
+  requireAdmin: boolean;
+  successMessage: string;
+  getState: () => ChatStoreState;
+  setState: (partial: Partial<ChatStoreState>) => void;
+}) {
+  const adminToken = getAdminToken();
+  if (requireAdmin && !adminToken) {
+    setState({
+      actionToast: {
+        type: 'error',
+        message: '⛔ Admin session required. Please log in again before moderating notes.',
+      },
+    });
+    return;
+  }
+
+  const prevById = new Map<string, FreedomPost>();
+  targetPostIds.forEach((id) => {
+    const match = prevPosts.find((p) => p.id === id);
+    if (match) prevById.set(id, match);
+  });
+
+  persistFreedomWallState(nextPosts, nextMyPostIds);
+  setState({
+    freedomPosts: nextPosts,
+    ...(nextMyPostIds ? { myPostIds: nextMyPostIds } : {}),
+  });
+
+  const rollback = (errorMsg: string, failedIds: string[] = targetPostIds) => {
+    const failedSet = new Set(failedIds);
+    const revertedPosts = revertTargetedPosts(getState().freedomPosts, prevById, failedSet);
+    const currentMyIds = getState().myPostIds || [];
+    const restoredMyIds = prevMyPostIds
+      ? Array.from(
+          new Set([
+            ...currentMyIds,
+            ...failedIds.filter((id) => prevMyPostIds.includes(id)),
+          ])
+        )
+      : undefined;
+    persistFreedomWallState(revertedPosts, restoredMyIds);
+    setState({
+      freedomPosts: revertedPosts,
+      ...(restoredMyIds ? { myPostIds: restoredMyIds } : {}),
+      actionToast: { type: 'error', message: errorMsg },
+    });
+  };
+
+  try {
+    const { res, data } = await sendModerationRequest(body, adminToken);
+    if (!res.ok || !data?.success) {
+      handleModerationAuthFailure(res.status, setState);
+      rollback(data?.error || `Failed to save moderation action (HTTP ${res.status}).`);
+      return;
+    }
+
+    if (Array.isArray(data?.failedIds) && data.failedIds.length > 0) {
+      rollback('Some notes could not be approved because they no longer exist.', data.failedIds);
+      return;
+    }
+
+    setState({
+      actionToast: { type: 'announcement', message: successMessage },
+    });
+  } catch (err: any) {
+    rollback(err?.message || 'Network error while saving moderation action.');
+  }
+}
+
+const queuedApprovals = new Map<string, FreedomPost>();
+let approveFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function flushQueuedApprovals(
+  getState: () => ChatStoreState,
+  setState: (partial: Partial<ChatStoreState>) => void
+) {
+  if (approveFlushTimer) {
+    clearTimeout(approveFlushTimer);
+    approveFlushTimer = null;
+  }
+  if (queuedApprovals.size === 0) return;
+
+  const entries = Array.from(queuedApprovals.entries());
+  queuedApprovals.clear();
+
+  const adminToken = getAdminToken();
+  const prevById = new Map<string, FreedomPost>(entries);
+  const allIds = entries.map(([id]) => id);
+
+  if (!adminToken) {
+    const reverted = revertTargetedPosts(getState().freedomPosts, prevById, new Set(allIds));
+    persistFreedomWallState(reverted);
+    setState({
+      freedomPosts: reverted,
+      actionToast: {
+        type: 'error',
+        message: '⛔ Admin session required. Please log in again before moderating notes.',
+      },
+    });
+    return;
+  }
+
+  for (let i = 0; i < allIds.length; i += 100) {
+    const chunk = allIds.slice(i, i + 100);
+    const body =
+      chunk.length === 1
+        ? { action: 'approve', postId: chunk[0] }
+        : { action: 'approve_batch', postIds: chunk };
+
+    try {
+      const { res, data } = await sendModerationRequest(body, adminToken);
+      if (!res.ok || !data?.success) {
+        handleModerationAuthFailure(res.status, setState);
+        const reverted = revertTargetedPosts(getState().freedomPosts, prevById, new Set(chunk));
+        persistFreedomWallState(reverted);
+        setState({
+          freedomPosts: reverted,
+          actionToast: {
+            type: 'error',
+            message: data?.error || `Failed to approve note${chunk.length > 1 ? 's' : ''} (HTTP ${res.status}).`,
+          },
+        });
+        continue;
+      }
+
+      if (Array.isArray(data?.failedIds) && data.failedIds.length > 0) {
+        const reverted = revertTargetedPosts(getState().freedomPosts, prevById, new Set(data.failedIds));
+        persistFreedomWallState(reverted);
+        setState({
+          freedomPosts: reverted,
+          actionToast: {
+            type: 'error',
+            message: `${data.failedIds.length} note(s) could not be approved.`,
+          },
+        });
+        continue;
+      }
+
+      setState({
+        actionToast: {
+          type: 'announcement',
+          message:
+            chunk.length > 1
+              ? `🟢 ${chunk.length} notes approved & published to Freedom Wall!`
+              : '🟢 Note approved & published to Freedom Wall!',
+        },
+      });
+    } catch (err: any) {
+      const reverted = revertTargetedPosts(getState().freedomPosts, prevById, new Set(chunk));
+      persistFreedomWallState(reverted);
+      setState({
+        freedomPosts: reverted,
+        actionToast: {
+          type: 'error',
+          message: err?.message || 'Network error while saving moderation action.',
+        },
+      });
+    }
+  }
+}
+
+function applyNotificationRows(
+  data: any[],
+  get: () => ChatStoreState,
+  set: (partial: Partial<ChatStoreState>) => void
+) {
+  if (!Array.isArray(data)) return;
+  const store = get();
+  const clearedAtStr = typeof window !== 'undefined' ? localStorage.getItem('capitalk_notifications_cleared_at_v1') : null;
+  const clearedAtMs = clearedAtStr ? new Date(clearedAtStr).getTime() : 0;
+
+  const currentWall = store.wallNotifications || [];
+  const locallyReadIds = new Set<string>();
+  const locallyReadSigs = new Set<string>();
+
+  for (const n of currentWall) {
+    if (n.read) {
+      if (n.id) locallyReadIds.add(n.id);
+      const sig = getCanonicalNotificationSignature(n);
+      if (sig) locallyReadSigs.add(sig);
+    }
+  }
+
+  const unreadToSyncInDb: string[] = [];
+
+  const filteredData = clearedAtMs > 0
+    ? data.filter((row) => {
+        const rowTime = new Date(row.created_at || 0).getTime();
+        if (rowTime <= clearedAtMs && !currentWall.some((n) => n.id === row.id)) {
+          return false;
+        }
+        return true;
+      })
+    : data;
+
+  const mapped: WallNotification[] = filteredData.map((row) => {
+    const sig = getCanonicalNotificationSignature({
+      type: row.type || 'comment',
+      post_id: row.post_id,
+      actor_alias: row.actor_alias,
+      actor_username: row.actor_username,
+      comment_text: row.comment_text,
+      message_snippet: row.message_snippet,
+      admin_remark: row.admin_remark,
+    });
+    const isAlreadyReadLocally = locallyReadIds.has(row.id) || (sig && locallyReadSigs.has(sig));
+    const isRead = Boolean(row.read || isAlreadyReadLocally);
+
+    if (isAlreadyReadLocally && !row.read && row.id) {
+      unreadToSyncInDb.push(row.id);
+    }
+
+    return {
+      id: row.id,
+      post_id: row.post_id || 'post_db',
+      type: row.type || 'comment',
+      actor_alias: row.actor_alias || (row.actor_username ? `@${row.actor_username}` : '@Student'),
+      actor_username: row.actor_username,
+      actor_avatar: row.actor_avatar,
+      actor_department: row.actor_department,
+      message_snippet: row.message_snippet,
+      comment_text: row.comment_text,
+      admin_remark: row.admin_remark,
+      created_at: row.created_at || new Date().toISOString(),
+      read: isRead,
+    };
+  });
+
+  if (unreadToSyncInDb.length > 0 && db) {
+    const batch = writeBatch(db);
+    unreadToSyncInDb.slice(0, 50).forEach((id) => {
+      batch.update(doc(db!, COLLECTIONS.NOTIFICATIONS, id), { read: true });
+    });
+    batch.commit().catch(() => {});
+  }
+
+  // Process unhandled friend requests
+  const friendReqs = filteredData.filter((row) => row.type === 'friend_request' && !row.read);
+  if (friendReqs.length > 0 && !store.keptConnection) {
+    const existingPending = store.pendingIncomingRequests || [];
+    let pendingChanged = false;
+    const newPending = [...existingPending];
+
+    friendReqs.forEach((row) => {
+      const senderUsername = row.actor_username || row.actor_alias?.replace(/^@/, '') || 'Anonymous';
+      const senderId = row.post_id?.replace('fr_', '') || row.id;
+      if (!newPending.some((p) => p.sender_username?.toLowerCase() === senderUsername.toLowerCase() || p.sender_id === senderId)) {
+        newPending.unshift({
+          id: row.id,
+          sender_id: senderId,
+          sender_username: senderUsername,
+          sender_department: row.actor_department || 'General',
+          sender_avatar: row.actor_avatar,
+          created_at: row.created_at || new Date().toISOString(),
+        });
+        pendingChanged = true;
+      }
+    });
+
+    if (pendingChanged) {
+      set({ pendingIncomingRequests: newPending, hasNewConnectionNotif: true });
+      try {
+        localStorage.setItem('capitalk_pending_incoming_v1', JSON.stringify(newPending));
+        localStorage.setItem('capitalk_has_new_conn_notif', 'true');
+      } catch (e) {}
+    }
+  }
+
+  // Process friend acceptances
+  const friendAccepts = filteredData.filter((row) => row.type === 'friend_accept');
+  if (friendAccepts.length > 0) {
+    const latestAccept = friendAccepts[0];
+    const partnerUsername = latestAccept.actor_username || latestAccept.actor_alias?.replace(/^@/, '') || 'Anonymous';
+    const rawPartnerId = latestAccept.post_id?.replace(/^fa_/, '').replace(/^accepted_/, '') || latestAccept.id;
+    const pending = store.pendingOutgoingConnection;
+
+    const isMatch = (pending && (
+      (pending.target_user_id && rawPartnerId && pending.target_user_id === rawPartnerId) ||
+      (pending.target_username && partnerUsername && pending.target_username.toLowerCase() === partnerUsername.toLowerCase())
+    )) || !store.keptConnection;
+
+    if (isMatch && (!store.keptConnection || store.keptConnection.username.toLowerCase() === partnerUsername.toLowerCase() || store.pendingOutgoingConnection)) {
+      const newConn: KeptConnection = {
+        id: 'kc_' + Date.now(),
+        user_id: rawPartnerId,
+        username: partnerUsername,
+        department: latestAccept.actor_department || pending?.target_department || 'General',
+        avatar_url: latestAccept.actor_avatar || pending?.target_avatar,
+        added_at: latestAccept.created_at || new Date().toISOString(),
+        last_chat_date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+      };
+
+      set({
+        keptConnection: newConn,
+        pendingOutgoingConnection: null,
+        hasNewConnectionNotif: true,
+        isKeptPartnerOnline: true,
+        keptPartnerLastSeen: Date.now(),
+      });
+
+      try {
+        localStorage.setItem('capitalk_kept_connection_v1', JSON.stringify(newConn));
+        localStorage.removeItem('capitalk_pending_outgoing_v1');
+        localStorage.setItem('capitalk_has_new_conn_notif', 'true');
+      } catch (e) {}
+    }
+  }
+
+  const merged = deduplicateNotificationsList([...store.wallNotifications, ...mapped]);
+  set({ wallNotifications: merged });
+  try {
+    localStorage.setItem('capitalk_wall_notifications_v2', JSON.stringify(merged));
+  } catch (e) {}
 }
 
 export const useChatStore = create<ChatStoreState>()(
@@ -1676,7 +2075,10 @@ export const useChatStore = create<ChatStoreState>()(
           if (!res.ok) return;
           const data = await res.json();
           if (data.success) {
-            const updates: Partial<ChatStoreState> = {};
+            const updates: Partial<ChatStoreState> = {
+              serverAdminConfigured: data.adminConfigured !== false,
+              ...(typeof data.requireNoteApproval === 'boolean' ? { requireNoteApproval: data.requireNoteApproval } : {}),
+            };
             if (Array.isArray(data.reports)) {
               updates.reports = data.reports;
               try { localStorage.setItem('capitalk_shared_reports_v5', JSON.stringify(data.reports)); } catch (e) {}
@@ -1693,6 +2095,87 @@ export const useChatStore = create<ChatStoreState>()(
             set(updates);
           }
         } catch (e) {}
+      },
+
+      fetchFreedomWallSettings: async () => {
+        if (typeof window === 'undefined') return;
+        try {
+          const res = await fetch('/api/freedom-wall/post', { cache: 'no-store' });
+          if (!res.ok) return;
+          const data = await res.json().catch(() => null);
+          if (data && typeof data.requireNoteApproval === 'boolean') {
+            set({ requireNoteApproval: data.requireNoteApproval });
+          }
+        } catch (e) {}
+      },
+
+      setRequireNoteApproval: async (enabled: boolean) => {
+        if (typeof window === 'undefined') return;
+        const token = getAdminToken();
+        if (!token) {
+          set({
+            actionToast: {
+              type: 'error',
+              message: '⛔ Admin session required. Please log in again before updating Freedom Wall settings.',
+            },
+          });
+          return;
+        }
+
+        const prev = get().requireNoteApproval;
+        set({ requireNoteApproval: enabled });
+
+        try {
+          const res = await fetch('/api/admin/dashboard', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-token': token,
+            },
+            body: JSON.stringify({ action: 'set_note_approval', requireNoteApproval: enabled }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.success) {
+            if (res.status === 401) {
+              clearAdminToken();
+            }
+            if (res.status === 503) {
+              set({ serverAdminConfigured: false });
+            }
+            set({
+              requireNoteApproval: prev,
+              actionToast: {
+                type: 'error',
+                message: data?.error || `Failed to update note approval setting (HTTP ${res.status}).`,
+              },
+            });
+            return;
+          }
+
+          if (broadcastChannel) {
+            try {
+              broadcastChannel.postMessage({ type: 'FREEDOM_WALL_SETTINGS_UPDATE', requireNoteApproval: enabled });
+            } catch (e) {}
+          }
+
+          set({
+            requireNoteApproval: enabled,
+            actionToast: {
+              type: 'announcement',
+              message: enabled
+                ? '🛡️ Note approval enabled — student notes now require admin approval.'
+                : '⚡ Note approval disabled — student notes now publish automatically.',
+            },
+          });
+        } catch (err: any) {
+          set({
+            requireNoteApproval: prev,
+            actionToast: {
+              type: 'error',
+              message: err?.message || 'Network error while updating note approval setting.',
+            },
+          });
+        }
       },
 
       fetchNotifications: async () => {
@@ -1714,154 +2197,7 @@ export const useChatStore = create<ChatStoreState>()(
           );
           const snap = await getDocs(notifQ);
           const data = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[];
-
-          const clearedAtStr = typeof window !== 'undefined' ? localStorage.getItem('capitalk_notifications_cleared_at_v1') : null;
-          const clearedAtMs = clearedAtStr ? new Date(clearedAtStr).getTime() : 0;
-
-          if (Array.isArray(data)) {
-            const currentWall = get().wallNotifications || [];
-            const locallyReadIds = new Set<string>();
-            const locallyReadSigs = new Set<string>();
-
-            for (const n of currentWall) {
-              if (n.read) {
-                if (n.id) locallyReadIds.add(n.id);
-                const sig = getCanonicalNotificationSignature(n);
-                if (sig) locallyReadSigs.add(sig);
-              }
-            }
-
-            const unreadToSyncInDb: string[] = [];
-
-            const filteredData = clearedAtMs > 0
-              ? data.filter((row) => {
-                  const rowTime = new Date(row.created_at || 0).getTime();
-                  if (rowTime <= clearedAtMs && !currentWall.some((n) => n.id === row.id)) {
-                    return false;
-                  }
-                  return true;
-                })
-              : data;
-
-            const mapped: WallNotification[] = filteredData.map((row) => {
-              const sig = getCanonicalNotificationSignature({
-                type: row.type || 'comment',
-                post_id: row.post_id,
-                actor_alias: row.actor_alias,
-                actor_username: row.actor_username,
-                comment_text: row.comment_text,
-                message_snippet: row.message_snippet,
-                admin_remark: row.admin_remark,
-              });
-              const isAlreadyReadLocally = locallyReadIds.has(row.id) || (sig && locallyReadSigs.has(sig));
-              const isRead = Boolean(row.read || isAlreadyReadLocally);
-
-              if (isAlreadyReadLocally && !row.read && row.id) {
-                unreadToSyncInDb.push(row.id);
-              }
-
-              return {
-                id: row.id,
-                post_id: row.post_id || 'post_db',
-                type: row.type || 'comment',
-                actor_alias: row.actor_alias || (row.actor_username ? `@${row.actor_username}` : '@Student'),
-                actor_username: row.actor_username,
-                actor_avatar: row.actor_avatar,
-                actor_department: row.actor_department,
-                message_snippet: row.message_snippet,
-                comment_text: row.comment_text,
-                admin_remark: row.admin_remark,
-                created_at: row.created_at || new Date().toISOString(),
-                read: isRead,
-              };
-            });
-
-            if (unreadToSyncInDb.length > 0 && db) {
-              const batch = writeBatch(db);
-              unreadToSyncInDb.slice(0, 50).forEach((id) => {
-                batch.update(doc(db!, COLLECTIONS.NOTIFICATIONS, id), { read: true });
-              });
-              batch.commit().catch(() => {});
-            }
-
-            // Process unhandled friend requests
-            const friendReqs = filteredData.filter((row) => row.type === 'friend_request' && !row.read);
-            if (friendReqs.length > 0 && !store.keptConnection) {
-              const existingPending = store.pendingIncomingRequests || [];
-              let pendingChanged = false;
-              const newPending = [...existingPending];
-
-              friendReqs.forEach((row) => {
-                const senderUsername = row.actor_username || row.actor_alias?.replace(/^@/, '') || 'Anonymous';
-                const senderId = row.post_id?.replace('fr_', '') || row.id;
-                if (!newPending.some((p) => p.sender_username?.toLowerCase() === senderUsername.toLowerCase() || p.sender_id === senderId)) {
-                  newPending.unshift({
-                    id: row.id,
-                    sender_id: senderId,
-                    sender_username: senderUsername,
-                    sender_department: row.actor_department || 'General',
-                    sender_avatar: row.actor_avatar,
-                    created_at: row.created_at || new Date().toISOString(),
-                  });
-                  pendingChanged = true;
-                }
-              });
-
-              if (pendingChanged) {
-                set({ pendingIncomingRequests: newPending, hasNewConnectionNotif: true });
-                try {
-                  localStorage.setItem('capitalk_pending_incoming_v1', JSON.stringify(newPending));
-                  localStorage.setItem('capitalk_has_new_conn_notif', 'true');
-                } catch (e) {}
-              }
-            }
-
-            // Process friend acceptances
-            const friendAccepts = filteredData.filter((row) => row.type === 'friend_accept');
-            if (friendAccepts.length > 0) {
-              const latestAccept = friendAccepts[0];
-              const partnerUsername = latestAccept.actor_username || latestAccept.actor_alias?.replace(/^@/, '') || 'Anonymous';
-              const rawPartnerId = latestAccept.post_id?.replace(/^fa_/, '').replace(/^accepted_/, '') || latestAccept.id;
-              const pending = store.pendingOutgoingConnection;
-
-              const isMatch = (pending && (
-                (pending.target_user_id && rawPartnerId && pending.target_user_id === rawPartnerId) ||
-                (pending.target_username && partnerUsername && pending.target_username.toLowerCase() === partnerUsername.toLowerCase())
-              )) || !store.keptConnection;
-
-              if (isMatch && (!store.keptConnection || store.keptConnection.username.toLowerCase() === partnerUsername.toLowerCase() || store.pendingOutgoingConnection)) {
-                const newConn: KeptConnection = {
-                  id: 'kc_' + Date.now(),
-                  user_id: rawPartnerId,
-                  username: partnerUsername,
-                  department: latestAccept.actor_department || pending?.target_department || 'General',
-                  avatar_url: latestAccept.actor_avatar || pending?.target_avatar,
-                  added_at: latestAccept.created_at || new Date().toISOString(),
-                  last_chat_date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-                };
-
-                set({
-                  keptConnection: newConn,
-                  pendingOutgoingConnection: null,
-                  hasNewConnectionNotif: true,
-                  isKeptPartnerOnline: true,
-                  keptPartnerLastSeen: Date.now(),
-                });
-
-                try {
-                  localStorage.setItem('capitalk_kept_connection_v1', JSON.stringify(newConn));
-                  localStorage.removeItem('capitalk_pending_outgoing_v1');
-                  localStorage.setItem('capitalk_has_new_conn_notif', 'true');
-                } catch (e) {}
-              }
-            }
-
-            const merged = deduplicateNotificationsList([...store.wallNotifications, ...mapped]);
-            set({ wallNotifications: merged });
-            try {
-              localStorage.setItem('capitalk_wall_notifications_v2', JSON.stringify(merged));
-            } catch (e) {}
-          }
+          applyNotificationRows(data, get, set);
         } catch (e) {}
       },
 
@@ -1995,6 +2331,7 @@ export const useChatStore = create<ChatStoreState>()(
       queueFilter: 'anyone',
       setQueueFilter: (filter: QueueFilter) => set({ queueFilter: filter }),
       searchingTimeSeconds: 0,
+      searchStartedAtMs: null,
       isSearching: false,
       waitingCount: 0,
 
@@ -2022,6 +2359,8 @@ export const useChatStore = create<ChatStoreState>()(
       loudspeakerReactionBursts: [],
 
       actionToast: null,
+      serverAdminConfigured: true,
+      requireNoteApproval: true,
       systemAnnouncement: null,
       showQueueTimeoutModal: false,
       setShowQueueTimeoutModal: (show: boolean) => set({ showQueueTimeoutModal: show }),
@@ -2192,8 +2531,9 @@ export const useChatStore = create<ChatStoreState>()(
           }
         }
 
-        // Initial real-time ban check via API
+        // Initial real-time ban check & Freedom Wall settings via API
         get().checkBanStatus();
+        get().fetchFreedomWallSettings();
 
         const { activeRoom, currentUser, isSearching } = get();
 
@@ -2267,7 +2607,7 @@ export const useChatStore = create<ChatStoreState>()(
                 }
               } catch (e) {}
 
-              // 1. Live Freedom Wall posts (limit 1000, newest first; older pages loaded on demand)
+              // 1. Live Freedom Wall posts (limit 30, newest first; older pages loaded on demand)
               // Cursor for load-more pagination
               let lastFreedomDoc: QueryDocumentSnapshot | null = null;
               let hasPaginatedMore = false;
@@ -2275,7 +2615,7 @@ export const useChatStore = create<ChatStoreState>()(
               const applyFreedomSnap = (dbDocs: QueryDocumentSnapshot[], append: boolean) => {
                 const store = get();
                 const localMap = new Map(store.freedomPosts.map((p) => [p.id, p]));
-                const newRows = dbDocs.map((d) => ({ id: d.id, ...d.data() }));
+                const newRows = dbDocs.map((d) => ({ ...d.data(), id: d.id }));
                 const newIds = new Set(newRows.map((r) => r.id));
 
                 const loadedFromDb = newRows.map((row) => mapDbRowToPost(row, localMap.get(row.id)));
@@ -2342,12 +2682,12 @@ export const useChatStore = create<ChatStoreState>()(
                 const postsQ = query(
                   collection(db, COLLECTIONS.FREEDOM_POSTS),
                   orderBy('created_at', 'desc'),
-                  limit(1000)
+                  limit(30)
                 );
                 const unsubPosts = onSnapshot(postsQ, (snap) => {
                   if (!hasPaginatedMore) {
                     if (snap.docs.length > 0) lastFreedomDoc = snap.docs[snap.docs.length - 1];
-                    set({ hasMoreFreedomPosts: snap.docs.length === 1000 });
+                    set({ hasMoreFreedomPosts: snap.docs.length === 30 });
                   }
                   applyFreedomSnap(snap.docs, false);
                 });
@@ -2364,12 +2704,12 @@ export const useChatStore = create<ChatStoreState>()(
                       collection(db, COLLECTIONS.FREEDOM_POSTS),
                       orderBy('created_at', 'desc'),
                       startAfter(lastFreedomDoc),
-                      limit(250)
+                      limit(50)
                     );
                     const snap = await getDocs(moreQ);
                     hasPaginatedMore = true;
                     if (snap.docs.length > 0) lastFreedomDoc = snap.docs[snap.docs.length - 1];
-                    set({ hasMoreFreedomPosts: snap.docs.length === 250 });
+                    set({ hasMoreFreedomPosts: snap.docs.length === 50 });
                     applyFreedomSnap(snap.docs, true);
                   } catch (e) {
                     // ignore
@@ -2502,6 +2842,24 @@ export const useChatStore = create<ChatStoreState>()(
                 });
                 firestoreUnsubs.push(unsubBans);
               } catch (e) {}
+
+              // 5. Live Freedom Wall approval setting listener
+              try {
+                const settingsDocRef = doc(db, COLLECTIONS.APP_SETTINGS, 'freedom_wall');
+                const unsubSettings = onSnapshot(
+                  settingsDocRef,
+                  (snap) => {
+                    if (snap.exists()) {
+                      const val = snap.data()?.require_note_approval;
+                      if (typeof val === 'boolean') {
+                        set({ requireNoteApproval: val });
+                      }
+                    }
+                  },
+                  () => {}
+                );
+                firestoreUnsubs.push(unsubSettings);
+              } catch (e) {}
             }
 
             window.addEventListener('storage', (e) => {
@@ -2579,6 +2937,8 @@ export const useChatStore = create<ChatStoreState>()(
                   });
                 } else if (event.data?.type === 'FREEDOM_WALL_UPDATE') {
                   set({ freedomPosts: event.data.posts });
+                } else if (event.data?.type === 'FREEDOM_WALL_SETTINGS_UPDATE' && typeof event.data.requireNoteApproval === 'boolean') {
+                  set({ requireNoteApproval: event.data.requireNoteApproval });
                 } else if (event.data?.type === 'LOUDSPEAKER_BOOKINGS_UPDATED') {
                   set({ loudspeakerBookings: event.data.bookings });
                 } else if (event.data?.type === 'LOUDSPEAKER_LIVE_START') {
@@ -2901,8 +3261,9 @@ export const useChatStore = create<ChatStoreState>()(
                     orderBy('created_at', 'desc'),
                     limit(30)
                   );
-                  firestoreNotifUnsub = onSnapshot(notifQ, () => {
-                    get().fetchNotifications();
+                  firestoreNotifUnsub = onSnapshot(notifQ, (snap) => {
+                    const data = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[];
+                    applyNotificationRows(data, get, set);
                   });
                 }
 
@@ -2972,6 +3333,11 @@ export const useChatStore = create<ChatStoreState>()(
               set({ partnerTyping: isTyping });
             },
             (reason?: string) => {
+              const curActive = get().activeRoom || activeRoom;
+              const partnerId = curActive.user_one.id === currentUser.id ? curActive.user_two.id : curActive.user_one.id;
+              if (!get().partnerLeft) {
+                get().addRecentPartner(partnerId);
+              }
               set((state) => {
                 if (state.partnerLeft) return state;
                 const isInactive = reason === 'inactivity';
@@ -3115,9 +3481,11 @@ export const useChatStore = create<ChatStoreState>()(
 
         roomManager.leaveRoom();
 
+        const startedAtMs = Date.now();
         set({
           isSearching: true,
           searchingTimeSeconds: 0,
+          searchStartedAtMs: startedAtMs,
           viewState: 'queue',
           activeRoom: null,
           messages: [],
@@ -3126,9 +3494,8 @@ export const useChatStore = create<ChatStoreState>()(
 
         if (searchTimer) clearInterval(searchTimer);
 
-        let elapsed = 0;
         searchTimer = setInterval(() => {
-          elapsed += 1;
+          const elapsed = Math.floor((Date.now() - startedAtMs + 100) / 1000);
           set({
             searchingTimeSeconds: elapsed,
             waitingCount: matchmakingEngine.getWaitingCount(),
@@ -3177,6 +3544,7 @@ export const useChatStore = create<ChatStoreState>()(
           set({
             isSearching: false,
             searchingTimeSeconds: 0,
+            searchStartedAtMs: null,
             activeRoom: newRoom,
             messages: [welcomeMsg],
             isMatchTransitioning: true,
@@ -3288,22 +3656,8 @@ export const useChatStore = create<ChatStoreState>()(
         }
         const mergedSkippedIds = Array.from(
           new Set([...(get().recentPartnerIds || []), ...persistedSkippedIds, ...(currentUser.skipped_partner_ids || [])])
-        );
+        ).slice(0, 500);
         set({ recentPartnerIds: mergedSkippedIds });
-
-        // Persist searching status to Firestore queue only when WebSocket fallback is needed or active
-        if (isFirebaseConfigured && db && currentUser) {
-          const dbFilter = ['anyone', 'same', 'different'].includes(queueFilter) ? queueFilter : 'anyone';
-          setDoc(
-            doc(db, COLLECTIONS.QUEUE, currentUser.id),
-            {
-              user_id: currentUser.id,
-              filter: dbFilter,
-              searching_since: new Date().toISOString(),
-            },
-            { merge: true }
-          ).catch(() => {});
-        }
 
         matchmakingEngine.joinQueue(currentUser, queueFilter, mergedSkippedIds);
       },
@@ -3317,7 +3671,7 @@ export const useChatStore = create<ChatStoreState>()(
             deleteDoc(doc(db, COLLECTIONS.QUEUE, currentUser.id)).catch(() => {});
           }
         }
-        set({ isSearching: false, searchingTimeSeconds: 0, viewState: 'queue' });
+        set({ isSearching: false, searchingTimeSeconds: 0, searchStartedAtMs: null, viewState: 'queue' });
       },
 
       sendMessage: (text?: string, imageUrl?: string, replyTo?: ChatMessage['reply_to'], gameData?: ChatMessage['game_data']) => {
@@ -3967,7 +4321,7 @@ export const useChatStore = create<ChatStoreState>()(
       },
 
       addFreedomPost: async (postData, honeypot, deviceId) => {
-        const { freedomPosts, currentUser } = get();
+        const { freedomPosts, currentUser, requireNoteApproval } = get();
         const currentUserId = currentUser ? currentUser.id : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') || 'anon' : 'anon');
         const newPost: FreedomPost = {
           id: (postData as any).id || ('post_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)),
@@ -3993,7 +4347,7 @@ export const useChatStore = create<ChatStoreState>()(
           comments_count: 0,
           liked_by_users: [],
           is_admin: !!postData.is_admin,
-          status: postData.is_admin ? 'approved' : 'pending',
+          status: postData.is_admin || !requireNoteApproval ? 'approved' : 'pending',
           created_at: new Date().toISOString(),
         };
 
@@ -4031,15 +4385,33 @@ export const useChatStore = create<ChatStoreState>()(
           }
 
           let serverImageUrl: string | undefined = undefined;
+          let serverStatus: FreedomPost['status'] | undefined = undefined;
+          let serverRequireApproval: boolean | undefined = undefined;
           try {
             const resJson = await res.json();
             if (resJson && resJson.imageUrl) {
               serverImageUrl = resJson.imageUrl;
             }
+            if (
+              resJson?.post?.status === 'approved' ||
+              resJson?.post?.status === 'pending' ||
+              resJson?.post?.status === 'rejected'
+            ) {
+              serverStatus = resJson.post.status;
+            }
+            if (typeof resJson?.requireNoteApproval === 'boolean') {
+              serverRequireApproval = resJson.requireNoteApproval;
+            }
           } catch (e) {}
 
-          const finalizedPost = {
+          if (typeof serverRequireApproval === 'boolean') {
+            set({ requireNoteApproval: serverRequireApproval });
+          }
+
+          const resolvedStatus: FreedomPost['status'] = serverStatus || newPost.status;
+          const finalizedPost: FreedomPost = {
             ...newPost,
+            status: resolvedStatus,
             ...(serverImageUrl ? { image_url: serverImageUrl } : {}),
           };
 
@@ -4072,6 +4444,8 @@ export const useChatStore = create<ChatStoreState>()(
               type: 'announcement',
               message: postData.is_admin
                 ? (postData.dedicated_to ? '✨ Admin song dedication published!' : '✨ Admin post published to Freedom Wall!')
+                : resolvedStatus === 'approved'
+                ? (postData.dedicated_to ? '🎵 Song Dedication Published! Now live on Music Wall.' : '✨ Note Published! Your note is now live on the Freedom Wall.')
                 : (postData.dedicated_to ? '🎵 Song Dedication Submitted! Pending review.' : '⏳ Note Submitted! Your note is pending admin review and will be visible once approved.'),
             },
           });
@@ -4089,89 +4463,99 @@ export const useChatStore = create<ChatStoreState>()(
       },
 
       approveFreedomPost: (postId: string) => {
-        const { freedomPosts } = get();
-        const updated = freedomPosts.map((post) => {
-          if (post.id !== postId) return post;
-          return { ...post, status: 'approved' as const };
-        });
-
-        if (typeof window !== 'undefined') {
-          try {
-            localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(updated));
-          } catch (e) {}
-        }
-
-        if (broadcastChannel) {
-          try {
-            broadcastChannel.postMessage({ type: 'FREEDOM_WALL_UPDATE', posts: updated });
-          } catch (e) {}
-        }
-
-        const adminToken = getAdminToken();
-        if (adminToken) {
-          fetch('/api/freedom-wall/moderate', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': adminToken,
+        if (!getAdminToken()) {
+          set({
+            actionToast: {
+              type: 'error',
+              message: '⛔ Admin session required. Please log in again before moderating notes.',
             },
-            body: JSON.stringify({
-              action: 'approve',
-              postId,
-            }),
-          }).catch(() => {});
+          });
+          return;
+        }
+        const { freedomPosts } = get();
+        const target = freedomPosts.find((p) => p.id === postId);
+        if (!target) return;
+
+        if (!queuedApprovals.has(postId)) {
+          queuedApprovals.set(postId, target);
         }
 
-        set({
-          freedomPosts: updated,
-          actionToast: { type: 'announcement', message: '🟢 Note approved & published to Freedom Wall!' },
+        if (target.status !== 'approved') {
+          const updated = freedomPosts.map((post) =>
+            post.id === postId ? { ...post, status: 'approved' as const } : post
+          );
+          persistFreedomWallState(updated);
+          set({ freedomPosts: updated });
+        }
+
+        if (queuedApprovals.size >= 20) {
+          void flushQueuedApprovals(get, set);
+          return;
+        }
+        if (approveFlushTimer) clearTimeout(approveFlushTimer);
+        approveFlushTimer = setTimeout(() => {
+          void flushQueuedApprovals(get, set);
+        }, 150);
+      },
+
+      approveFreedomPostsBatch: async (postIds: string[]) => {
+        const cleanIds = Array.from(new Set(postIds.filter(Boolean)));
+        if (cleanIds.length === 0) return;
+
+        if (!getAdminToken()) {
+          set({
+            actionToast: {
+              type: 'error',
+              message: '⛔ Admin session required. Please log in again before moderating notes.',
+            },
+          });
+          return;
+        }
+
+        const { freedomPosts } = get();
+        const idSet = new Set(cleanIds);
+        const matchingPosts = freedomPosts.filter((p) => idSet.has(p.id) && p.status !== 'approved');
+        if (matchingPosts.length === 0) return;
+
+        matchingPosts.forEach((post) => {
+          if (!queuedApprovals.has(post.id)) {
+            queuedApprovals.set(post.id, post);
+          }
         });
+
+        const updated = freedomPosts.map((post) =>
+          idSet.has(post.id) ? { ...post, status: 'approved' as const } : post
+        );
+        persistFreedomWallState(updated);
+        set({ freedomPosts: updated });
+
+        await flushQueuedApprovals(get, set);
       },
 
       deleteFreedomPost: (postId: string) => {
         const { freedomPosts, myPostIds, myPseudonyms, currentUser } = get();
         const updated = freedomPosts.filter((p) => p.id !== postId);
         const updatedMyPostIds = (myPostIds || []).filter((id) => id !== postId);
-
-        if (typeof window !== 'undefined') {
-          try {
-            localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(updated));
-            localStorage.setItem('capitalk_my_post_ids_v1', JSON.stringify(updatedMyPostIds));
-          } catch (e) {}
-        }
-
-        if (broadcastChannel) {
-          try {
-            broadcastChannel.postMessage({ type: 'FREEDOM_WALL_UPDATE', posts: updated });
-          } catch (e) {}
-        }
-
-        const adminToken = getAdminToken();
         const userId =
           currentUser?.id ||
           (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') : '') ||
           '';
-        fetch('/api/freedom-wall/moderate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(adminToken ? { 'x-admin-token': adminToken } : {}),
-          },
-          body: JSON.stringify({
+        void syncModerationMutation({
+          nextPosts: updated,
+          prevPosts: freedomPosts,
+          targetPostIds: [postId],
+          nextMyPostIds: updatedMyPostIds,
+          prevMyPostIds: myPostIds,
+          body: {
             action: 'delete',
             postId,
             userId,
             pseudonyms: myPseudonyms || [],
-          }),
-        }).catch(() => {});
-
-        set({
-          freedomPosts: updated,
-          myPostIds: updatedMyPostIds,
-          actionToast: {
-            type: 'announcement',
-            message: '🗑️ Freedom Wall note deleted successfully.',
           },
+          requireAdmin: false,
+          successMessage: '🗑️ Freedom Wall note deleted successfully.',
+          getState: get,
+          setState: set,
         });
       },
 
@@ -4182,47 +4566,20 @@ export const useChatStore = create<ChatStoreState>()(
 
         const isNowPinned = !target.is_pinned;
         const nowIso = new Date().toISOString();
-
         const updated = freedomPosts.map((post) =>
           post.id === postId
             ? { ...post, is_pinned: isNowPinned, pinned_at: isNowPinned ? nowIso : undefined }
             : post
         );
-
-        if (typeof window !== 'undefined') {
-          try {
-            localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(updated));
-          } catch (e) {}
-        }
-
-        if (broadcastChannel) {
-          try {
-            broadcastChannel.postMessage({ type: 'FREEDOM_WALL_UPDATE', posts: updated });
-          } catch (e) {}
-        }
-
-        const adminToken = getAdminToken();
-        if (adminToken) {
-          fetch('/api/freedom-wall/moderate', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': adminToken,
-            },
-            body: JSON.stringify({
-              action: 'pin',
-              postId,
-              isPinned: isNowPinned,
-            }),
-          }).catch(() => {});
-        }
-
-        set({
-          freedomPosts: updated,
-          actionToast: {
-            type: 'announcement',
-            message: isNowPinned ? '📌 Note pinned to top of Freedom Wall!' : '📌 Note unpinned from Freedom Wall.',
-          },
+        void syncModerationMutation({
+          nextPosts: updated,
+          prevPosts: freedomPosts,
+          targetPostIds: [postId],
+          body: { action: 'pin', postId, isPinned: isNowPinned },
+          requireAdmin: true,
+          successMessage: isNowPinned ? '📌 Note pinned to top of Freedom Wall!' : '📌 Note unpinned from Freedom Wall.',
+          getState: get,
+          setState: set,
         });
       },
 

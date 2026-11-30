@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { useChatStore } from '../lib/store/useChatStore';
 import { MATCHMAKING_TIPS, CU_DEPARTMENTS, DepartmentType } from '../lib/constants';
 import { QueueFilter } from '../lib/types';
@@ -79,6 +79,7 @@ export const MatchmakingScreen: React.FC = () => {
     currentUser,
     isSearching,
     searchingTimeSeconds,
+    searchStartedAtMs,
     queueFilter,
     setQueueFilter,
     startSearch,
@@ -90,6 +91,12 @@ export const MatchmakingScreen: React.FC = () => {
 
   const [tipIndex, setTipIndex] = useState(0);
   const [showPreferenceModal, setShowPreferenceModal] = useState(false);
+  const preloaderLabelId = useId();
+  const isFallbackReady = searchingTimeSeconds >= 3;
+  const preloaderDelayMs = useMemo(() => {
+    if (!isSearching || !searchStartedAtMs) return 0;
+    return Math.max(0, Date.now() - searchStartedAtMs);
+  }, [isSearching, searchStartedAtMs]);
 
   useEffect(() => {
     const tipInterval = setInterval(() => {
@@ -203,6 +210,25 @@ export const MatchmakingScreen: React.FC = () => {
         <span className="mt-2 text-xs font-mono font-medium text-[var(--text-muted)]">
           {formatSeconds(searchingTimeSeconds)}
         </span>
+
+        <div className="w-full max-w-[220px] mt-3 space-y-1.5">
+          <progress
+            key={searchStartedAtMs ?? 'searching'}
+            max={3}
+            value={Math.min(searchingTimeSeconds, 3)}
+            aria-labelledby={preloaderLabelId}
+            aria-valuetext={
+              isFallbackReady
+                ? '100%, searching all active students'
+                : `${Math.min(99, Math.round((searchingTimeSeconds / 3) * 100))}%, finding fresh matches`
+            }
+            style={{ '--preloader-delay': `-${preloaderDelayMs}ms` } as React.CSSProperties}
+            className="matchmaking-preloader w-full block"
+          />
+          <p id={preloaderLabelId} className="text-[11px] text-[var(--text-muted)]">
+            {isFallbackReady ? 'Searching all active students…' : 'Finding fresh matches…'}
+          </p>
+        </div>
 
         <div className="mt-5 flex flex-col gap-2 w-full max-w-xs">
           <button

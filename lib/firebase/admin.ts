@@ -4,13 +4,31 @@ import { getFirestore, Firestore } from 'firebase-admin/firestore';
 let adminApp: App | null = null;
 let adminDbInstance: Firestore | null = null;
 
+function stripOuterQuotes(val?: string): string | undefined {
+  if (!val) return undefined;
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function normalizePrivateKey(val?: string): string | undefined {
+  const unquoted = stripOuterQuotes(val);
+  if (!unquoted) return undefined;
+  return unquoted.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n');
+}
+
 function parseServiceAccount(): Record<string, any> | null {
-  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+  const rawJson = stripOuterQuotes(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
   if (rawJson) {
     try {
       const parsed = JSON.parse(rawJson);
       if (parsed.private_key && typeof parsed.private_key === 'string') {
-        parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+        parsed.private_key = normalizePrivateKey(parsed.private_key);
       }
       return parsed;
     } catch (e) {
@@ -18,9 +36,9 @@ function parseServiceAccount(): Record<string, any> | null {
     }
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
+  const projectId = stripOuterQuotes(process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID);
+  const clientEmail = stripOuterQuotes(process.env.FIREBASE_CLIENT_EMAIL);
+  const privateKey = normalizePrivateKey(process.env.FIREBASE_PRIVATE_KEY);
 
   if (projectId && clientEmail && privateKey) {
     return {
@@ -66,6 +84,29 @@ export function getAdminDb(): Firestore | null {
   }
 
   return null;
+}
+
+export const FREEDOM_WALL_SETTINGS_DOC = 'freedom_wall';
+
+export async function getRequireNoteApproval(
+  adminDb: Firestore | null,
+  fallbackRead?: () => Promise<boolean | undefined>
+): Promise<boolean> {
+  try {
+    if (adminDb) {
+      const snap = await adminDb.collection('app_settings').doc(FREEDOM_WALL_SETTINGS_DOC).get();
+      if (snap.exists) {
+        const val = snap.data()?.require_note_approval;
+        if (typeof val === 'boolean') return val;
+      }
+      return true;
+    }
+    if (fallbackRead) {
+      const val = await fallbackRead();
+      if (typeof val === 'boolean') return val;
+    }
+  } catch (e) {}
+  return true;
 }
 
 export const isFirebaseAdminConfigured = Boolean(

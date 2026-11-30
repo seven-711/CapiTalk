@@ -301,6 +301,67 @@
 .tracking-heading    { letter-spacing: -0.04em; }
 .tracking-subheading { letter-spacing: -0.02em; }
 
+/* ─── Matchmaking 3-Second Queue Preloader ─── */
+.matchmaking-preloader {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 7px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sandstone);
+  overflow: clip;
+}
+
+.matchmaking-preloader::-webkit-progress-bar {
+  background: transparent;
+  border-radius: var(--radius-pill);
+}
+
+.matchmaking-preloader::-webkit-progress-value {
+  background: var(--accent-grass);
+  border-radius: var(--radius-pill);
+  margin-right: auto;
+}
+
+.matchmaking-preloader::-moz-progress-bar {
+  background: var(--accent-grass);
+  border-radius: var(--radius-pill);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .matchmaking-preloader::-webkit-progress-value {
+    animation: matchmaking-fill-3s 3s linear var(--preloader-delay, 0ms) 1 forwards;
+  }
+
+  .matchmaking-preloader::-moz-progress-bar {
+    animation: matchmaking-fill-3s 3s linear var(--preloader-delay, 0ms) 1 forwards;
+  }
+}
+
+@keyframes matchmaking-fill-3s {
+  from {
+    inline-size: 0%;
+  }
+  to {
+    inline-size: 100%;
+  }
+}
+
+/* ─── Admin Note Approval Toggle Switch ─── */
+.admin-approval-switch {
+  accent-color: var(--accent-grass);
+  margin: 0;
+  width: 2.25rem;
+  height: 1.5rem;
+  cursor: pointer;
+}
+
+.admin-approval-switch:focus-visible {
+  outline: 3px solid var(--accent-maroon-ink);
+  outline-offset: 4px;
+}
+
 /* Forced Colors (Windows High Contrast) structural fallback for shadowless cards */
 @media (forced-colors: active) {
   .surface-card,
@@ -308,7 +369,8 @@
   .btn-pill-ghost,
   .btn-pill-grass,
   .btn-pill-coral,
-  .btn-pill-maroon {
+  .btn-pill-maroon,
+  .matchmaking-preloader {
     border: 1px solid CanvasText;
   }
 }

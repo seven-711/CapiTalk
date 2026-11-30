@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "capitalk-concept-video/**",
+    "capitalk-calm-promo/**",
+    ".agents/**",
+    "promo/**",
   ]),
 ]);
 

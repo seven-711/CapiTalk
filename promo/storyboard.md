@@ -1,0 +1,17 @@
+# CapiTalk — Facebook Page Promo Reel Storyboard
+
+- **Target:** Facebook Page Feed (`1080x1080`, 1:1 square, `30 fps`, `20.0 s` / `600 frames`)
+- **Look:** Warm storybook on cream paper (`#f5f1e4` cream canvas, `#ffffff` cards, `#e0dbce` sandstone, `#2c2e2a` ink strokes, `#701a31` Capitol maroon, `#8ed462` Fresh Grass, `#2ba0ff` Sky Pop, `#f5e211` Sunshine Pop, `#ff705d` Coral Pop). Derived strictly from `DESIGN.md` & `components/PaperCutArt.tsx`.
+- **Motion personality:** Playful-Crisp (`easeOut` + restrained overshoot on stickers, zero gradients, smooth ambient life).
+- **Audio:** Synthesized Web Audio (`kit: 'keys'`, `120 BPM`, `1 bar = 2.0 s`), beat-locked cuts + 1-bar break before finale.
+
+## Shot List (`BPM = 120`, `BEAT = 0.5s`)
+
+| # | Time (Beats) | Framing | Camera / Motion | What Happens | Action Beats | SFX (`EVENTS`) | Transition |
+|---|---|---|---|---|---|---|---|
+| 1 | `0.0s – 2.0s` (0–4) | Hero Medium | Subtle drift-in (`k: 1.0 -> 1.03`) | Cream paper canvas opens; maroon **Capi-Coin (`C`)** drops onto tilted badge; **LIVE ON CAMPUS** grass badge pops; headline **"Talk across colleges."** wipes up. | `0.25s` Coin drop, `0.65s` Headline rise | `0.25s` `pop`, `0.65s` `whoosh` | Hard beat cut at `2.0s` |
+| 2 | `2.0s – 6.0s` (4–12) | Two-Shot + UI | Gentle push (`k: 1.0 -> 1.04`) | Paper-cut Green Grass & Sky Pop students slide in; college filter chips cycle (**CCS · Engineering · Nursing · CAS**); live chat bubbles pop up (`"What's ur college?"` -> `"CCS! U?"`). | `2.5s` Characters land, `3.2s` Filter lock, `4.0s` Bubble 1, `4.9s` Bubble 2 | `2.5s` `swish`, `3.2s` `click`, `4.0s` `pop`, `4.9s` `notify` | Beat cut at `6.0s` |
+| 3 | `6.0s – 10.0s` (12–20) | Feature Desk (3 Cards) | Slight zoom drift (`k: 1.0 -> 1.03`) | Three rounded `50px` cards stagger left-to-right: **Freedom Wall** (Sunshine `#f5e211` note + heart counter), **Music Wall** (spinning vinyl + `#8ed462` note pill), **Campus Games** (Connect-4 dropping Coral/Sun disc). | `6.15s` Freedom card, `6.55s` Music card, `6.95s` Games card, `7.8s` Disc drop & heart bump | `6.2s` `popLow`, `6.6s` `popLow`, `7.0s` `popLow`, `7.8s` `clack`, `8.5s` `ding` | Beat cut at `10.0s` |
+| 4 | `10.0s – 14.0s` (20–28) | Live Broadcast | Top-down reveal + float | `#701a31` **Campus Loudspeaker** banner unrolls at top (`LIVE · CCS · "Good luck sa midterms!"`); borderless **Fire / Heart / Clap** vector reactions bubble upward; **Keep Connection** & **Streak** badge locks below. | `10.2s` Banner drop, `11.0s–12.6s` Reaction pops, `12.0s` Streak card | `10.2s` `swish`, `11.0s` `pop`, `11.6s` `pop`, `12.2s` `flag` | Break cut to `14.0s` |
+| 5 | `14.0s – 16.0s` (28–32) | Privacy Stamp (Break) | Still focus punch (`k: 1.02 -> 1.0`) | Music drops into clean 1-bar break. Sandstone guarantee card frames **"Zero Data Harvested"** + maroon stamp lands: **"NO STUDENT IDS · NO LOGINS."** | `14.2s` Copy reveal, `14.7s` Shield stamp impact | `14.7s` `thud`, `15.2s` `ding` | Beat drop into finale at `16.0s` |
+| 6 | `16.0s – 20.0s` (32–40) | Finale Lockup + Hold | Settle to `k: 1.0`, last `2.0s` dead-still CTA | Paper-cut trio (`PaperCutArt` Green, Sky+Maroon Pennant, Coral Headphones) peeks cleanly behind white pill card: **CapiTalk** wordmark + **"Capitol University's Anonymous Space"** + ghost CTA **"Start Matching Now"** with `#2ba0ff` arrow circle. Holds completely readable from `18.0s` to `20.0s`. | `16.2s` Trio rise, `16.5s` Card lock, `17.2s` CTA pill dot | `16.2s` `notify`, `17.2s` `click` | Clean hold to `20.0s` |

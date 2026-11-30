@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import { useChatStore } from '../lib/store/useChatStore';
 import { useOnlineCount } from '../lib/hooks/useOnlineCount';
 import { isColorDark } from '../lib/utils';
@@ -38,13 +38,22 @@ export const AdminDashboard: React.FC = () => {
     reports,
     bannedUserIds,
     freedomPosts,
+    serverAdminConfigured,
+    requireNoteApproval,
+    setRequireNoteApproval,
     deleteFreedomPost,
     approveFreedomPost,
+    approveFreedomPostsBatch,
     togglePinFreedomPost,
+    hasMoreFreedomPosts,
+    isFetchingMoreFreedomPosts,
+    loadMoreFreedomPosts,
     resolveReport,
     toggleBanUser,
     setViewState,
   } = useChatStore();
+
+  const approvalSwitchId = useId();
 
   const onlineCount = useOnlineCount();
   const [passcode, setPasscode] = useState('');
@@ -63,6 +72,7 @@ export const AdminDashboard: React.FC = () => {
   const [customRemarkText, setCustomRemarkText] = useState('');
   const [wallSearchQuery, setWallSearchQuery] = useState('');
   const [wallFilter, setWallFilter] = useState<'pending' | 'published' | 'all'>('pending');
+  const [isBatchApproving, setIsBatchApproving] = useState(false);
   const [selectedPostForDelete, setSelectedPostForDelete] = useState<FreedomPost | null>(null);
   const [reportFilter, setReportFilter] = useState<'all' | 'pending' | 'reviewed' | 'dismissed'>('all');
   
@@ -255,6 +265,17 @@ export const AdminDashboard: React.FC = () => {
           Exit Admin Mode
         </button>
       </div>
+
+      {!serverAdminConfigured && (
+        <div className="mb-6 p-4 rounded-[16px] border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] text-[var(--color-danger-ink)] text-xs font-medium flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            Firebase Admin SDK is not configured on this server (missing or invalid{' '}
+            <code>FIREBASE_CLIENT_EMAIL</code> / <code>FIREBASE_PRIVATE_KEY</code> or{' '}
+            <code>FIREBASE_SERVICE_ACCOUNT_KEY</code>). Approving, pinning, or deleting notes cannot save to Firestore until those server environment variables are set in production.
+          </span>
+        </div>
+      )}
 
       {/* Analytics Stats Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
@@ -587,6 +608,69 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
+            <div className="mb-4 p-3.5 rounded-[16px] bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] flex items-center justify-between gap-4">
+              <label htmlFor={approvalSwitchId} className="flex-1 cursor-pointer select-none">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs sm:text-sm font-medium text-[var(--text-ink)]">
+                    Require Admin Note Approval
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                      requireNoteApproval
+                        ? 'bg-[#f5e211]/30 text-[var(--text-ink)] border-[#d4be0e]/50'
+                        : 'bg-[#8ed462]/25 text-[var(--color-success-ink)] border-[#8ed462]/60'
+                    }`}
+                  >
+                    {requireNoteApproval ? 'Enabled · Approval Required' : 'Disabled · Auto-Publish On'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  {requireNoteApproval
+                    ? 'New student notes stay pending until approved by an admin.'
+                    : 'New student notes publish live immediately without admin approval.'}
+                </p>
+              </label>
+              <input
+                id={approvalSwitchId}
+                type="checkbox"
+                {...({ switch: '' } as any)}
+                checked={requireNoteApproval}
+                disabled={!serverAdminConfigured}
+                onChange={(e) => setRequireNoteApproval(e.target.checked)}
+                className="admin-approval-switch shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+              />
+            </div>
+
+            {wallFilter === 'pending' && freedomPosts.some((p) => p.status === 'pending') && (
+              <div className="mb-4 flex items-center justify-between gap-3 px-1">
+                <p className="text-xs text-[var(--text-muted)]">
+                  Approve multiple pending notes in a single batch write to avoid quota spikes.
+                </p>
+                <button
+                  type="button"
+                  disabled={isBatchApproving}
+                  onClick={async () => {
+                    const pendingIds = freedomPosts.filter((p) => p.status === 'pending').map((p) => p.id);
+                    if (pendingIds.length === 0) return;
+                    setIsBatchApproving(true);
+                    try {
+                      await approveFreedomPostsBatch(pendingIds);
+                    } finally {
+                      setIsBatchApproving(false);
+                    }
+                  }}
+                  className="btn-pill-grass px-3.5 py-1.5 text-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <CheckCircle className="w-3.5 h-3.5" />
+                  <span>
+                    {isBatchApproving
+                      ? 'Approving...'
+                      : `Approve All (${freedomPosts.filter((p) => p.status === 'pending').length})`}
+                  </span>
+                </button>
+              </div>
+            )}
+
             {freedomPosts.length === 0 ? (
               <div className="p-8 text-center text-xs text-[var(--text-muted)]">
                 No active notes found on the Campus Wall.
@@ -696,6 +780,19 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     );
                   })}
+              </div>
+            )}
+
+            {hasMoreFreedomPosts && (
+              <div className="mt-5 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => loadMoreFreedomPosts()}
+                  disabled={isFetchingMoreFreedomPosts}
+                  className="btn-pill-ghost px-5 py-2 text-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {isFetchingMoreFreedomPosts ? 'Loading…' : 'Load older notes'}
+                </button>
               </div>
             )}
           </div>

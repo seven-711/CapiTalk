@@ -33,6 +33,7 @@ export { firebaseApp };
 export const db = firestoreDb;
 
 export const COLLECTIONS = {
+  APP_SETTINGS: 'app_settings',
   BANNED_USERS: 'banned_users',
   BLOCKS: 'blocks',
   BROADCASTS: 'broadcasts',

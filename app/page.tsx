@@ -1,28 +1,36 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
 import { useChatStore } from '../lib/store/useChatStore';
 import { Navbar } from '../components/Navbar';
 import { CoinMascot } from '../components/CoinMascot';
-import { RegistrationModal } from '../components/RegistrationModal';
-import { MatchmakingScreen } from '../components/MatchmakingScreen';
-import { ChatRoom } from '../components/ChatRoom';
-import { AdminDashboard } from '../components/AdminDashboard';
-import { FreedomWall } from '../components/FreedomWall';
-import { PostNotePage } from '../components/PostNotePage';
-import { MusicWall } from '../components/MusicWall';
-import { BannedScreen } from '../components/BannedScreen';
-import { PrivacyPolicy } from '../components/PrivacyPolicy';
-import { TermsOfConduct } from '../components/TermsOfConduct';
-import { BlockedUsersPage } from '../components/BlockedUsersPage';
-import { MidtermSzn } from '../components/MidtermSzn';
-import { KeptConnectionsPage } from '../components/KeptConnectionsPage';
-import { DedicateSongPage } from '../components/DedicateSongPage';
-import { StreakModal } from '../components/StreakModal';
-import { LoudspeakerModal } from '../components/LoudspeakerModal';
 import { LoudspeakerLiveBanner } from '../components/LoudspeakerLiveBanner';
 import { HeroPaperCutScene, CommunityPaperCutScene, FacebookIcon } from '../components/PaperCutArt';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
+
+const ViewFallback = () => (
+  <div className="flex-1 flex items-center justify-center py-16 text-xs font-medium text-[var(--text-muted)]">
+    Loading…
+  </div>
+);
+
+const RegistrationModal = dynamic(() => import('../components/RegistrationModal').then((m) => m.RegistrationModal), { loading: ViewFallback });
+const MatchmakingScreen = dynamic(() => import('../components/MatchmakingScreen').then((m) => m.MatchmakingScreen), { loading: ViewFallback });
+const ChatRoom = dynamic(() => import('../components/ChatRoom').then((m) => m.ChatRoom), { loading: ViewFallback });
+const AdminDashboard = dynamic(() => import('../components/AdminDashboard').then((m) => m.AdminDashboard), { loading: ViewFallback });
+const FreedomWall = dynamic(() => import('../components/FreedomWall').then((m) => m.FreedomWall), { loading: ViewFallback });
+const PostNotePage = dynamic(() => import('../components/PostNotePage').then((m) => m.PostNotePage), { loading: ViewFallback });
+const MusicWall = dynamic(() => import('../components/MusicWall').then((m) => m.MusicWall), { loading: ViewFallback });
+const BannedScreen = dynamic(() => import('../components/BannedScreen').then((m) => m.BannedScreen), { loading: ViewFallback });
+const PrivacyPolicy = dynamic(() => import('../components/PrivacyPolicy').then((m) => m.PrivacyPolicy), { loading: ViewFallback });
+const TermsOfConduct = dynamic(() => import('../components/TermsOfConduct').then((m) => m.TermsOfConduct), { loading: ViewFallback });
+const BlockedUsersPage = dynamic(() => import('../components/BlockedUsersPage').then((m) => m.BlockedUsersPage), { loading: ViewFallback });
+const MidtermSzn = dynamic(() => import('../components/MidtermSzn').then((m) => m.MidtermSzn), { loading: ViewFallback });
+const KeptConnectionsPage = dynamic(() => import('../components/KeptConnectionsPage').then((m) => m.KeptConnectionsPage), { loading: ViewFallback });
+const DedicateSongPage = dynamic(() => import('../components/DedicateSongPage').then((m) => m.DedicateSongPage), { loading: ViewFallback });
+const StreakModal = dynamic(() => import('../components/StreakModal').then((m) => m.StreakModal), { ssr: false });
+const LoudspeakerModal = dynamic(() => import('../components/LoudspeakerModal').then((m) => m.LoudspeakerModal), { ssr: false });
 import {
   ShieldCheck,
   Users,
@@ -680,11 +688,13 @@ export default function Home() {
         </footer>
       )}
 
-      <StreakModal
-        isOpen={showStreakCelebrationModal}
-        onClose={() => setShowStreakCelebrationModal(false)}
-        streakCount={streakCount}
-      />
+      {showStreakCelebrationModal && (
+        <StreakModal
+          isOpen={showStreakCelebrationModal}
+          onClose={() => setShowStreakCelebrationModal(false)}
+          streakCount={streakCount}
+        />
+      )}
 
       <LoudspeakerModal />
     </div>

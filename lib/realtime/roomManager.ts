@@ -2,7 +2,7 @@
 
 import { ChatMessage, UserProfile } from '../types';
 import { db, isFirebaseConfigured, COLLECTIONS } from '../firebase/client';
-import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 
 export type MessageCallback = (message: ChatMessage) => void;
 export type TypingCallback = (isTyping: boolean) => void;
@@ -22,6 +22,11 @@ class RoomManager {
   private syncInterval: NodeJS.Timeout | null = null;
   private firestoreMsgsUnsub: (() => void) | null = null;
   private firestoreRoomUnsub: (() => void) | null = null;
+  private firestorePartnerUnsub: (() => void) | null = null;
+  private ghostTimeout: NodeJS.Timeout | null = null;
+  private partnerHasAckedRoom = false;
+  private lastUserStatusSyncAt = 0;
+  private lastSyncedUserStatus: 'online' | 'in_chat' | 'offline' | null = null;
   private storageListener: ((e: StorageEvent) => void) | null = null;
   private unloadListener: (() => void) | null = null;
   private roomJoinedAt: number = 0;
@@ -64,6 +69,34 @@ class RoomManager {
     return () => { this.friendAddCallbacks.delete(cb); };
   }
 
+  private markPartnerAcked() {
+    this.partnerHasAckedRoom = true;
+    if (this.ghostTimeout) {
+      clearTimeout(this.ghostTimeout);
+      this.ghostTimeout = null;
+    }
+  }
+
+  private syncOwnUserStatus(dbStatus: 'online' | 'in_chat' | 'offline', force = false) {
+    if (!isFirebaseConfigured || !db || !this.currentUserId || !this.currentRoomId || this.currentRoomId.startsWith('bot_')) {
+      return;
+    }
+    const ws = this.getSocket();
+    if (ws && ws.readyState === WebSocket.OPEN) return;
+
+    const now = Date.now();
+    if (!force && this.lastSyncedUserStatus === dbStatus && now - this.lastUserStatusSyncAt < 6000) {
+      return;
+    }
+    this.lastSyncedUserStatus = dbStatus;
+    this.lastUserStatusSyncAt = now;
+
+    updateDoc(doc(db, COLLECTIONS.USERS, this.currentUserId), {
+      status: dbStatus,
+      updated_at: serverTimestamp(),
+    }).catch(() => {});
+  }
+
   public joinRoom(
     roomId: string,
     user: UserProfile,
@@ -72,12 +105,15 @@ class RoomManager {
     onSkip: SkipCallback,
     _existingWs?: WebSocket | null
   ) {
+    const pendingPartnerId = this.currentPartnerId;
     this.leaveRoom();
 
     this.currentRoomId = roomId;
     this.currentUserId = user.id;
+    this.currentPartnerId = pendingPartnerId;
     this.roomJoinedAt = Date.now();
     this.lastHandledFsGameT = 0;
+    this.partnerHasAckedRoom = roomId.startsWith('bot_');
 
     this.messageCallbacks.add(onMessage);
     this.typingCallbacks.add(onTyping);
@@ -174,6 +210,8 @@ class RoomManager {
         );
 
         if (!hasOpenWs) {
+          this.syncOwnUserStatus('in_chat', true);
+
           this.firestoreMsgsUnsub = onSnapshot(msgsQuery, (snap) => {
             snap.docChanges().forEach((change) => {
               if (change.type === 'added' || change.type === 'modified') {
@@ -191,6 +229,7 @@ class RoomManager {
                   created_at: row.created_at,
                 };
                 if (msg.sender_id !== user.id) {
+                  this.markPartnerAcked();
                   this.persistMessageLocally(msg);
                   this.dispatchMessage(msg);
                 }
@@ -213,10 +252,57 @@ class RoomManager {
               gs.senderId !== user.id &&
               gs.gameData
             ) {
+              this.markPartnerAcked();
               this.lastHandledFsGameT = gs.t;
               this.gameCallbacks.forEach((cb) => cb(gs.gameData));
             }
           });
+
+          // Cross-device partner alive status via Firestore `users/{partnerId}`
+          if (this.currentPartnerId) {
+            let prevUpdatedMs: number | null = null;
+            this.firestorePartnerUnsub = onSnapshot(
+              doc(db, COLLECTIONS.USERS, this.currentPartnerId),
+              (snap) => {
+                if (!snap.exists() || this.currentRoomId !== roomId) return;
+                const data = snap.data();
+                const rawTs = data?.updated_at;
+                const updatedMs = rawTs && typeof rawTs.toMillis === 'function'
+                  ? rawTs.toMillis()
+                  : (typeof rawTs === 'string' ? Date.parse(rawTs) || 0 : 0);
+
+                const changedSinceAttach = prevUpdatedMs !== null && updatedMs !== prevUpdatedMs;
+                prevUpdatedMs = updatedMs;
+
+                const isRecentByWallClock = updatedMs > 0 && Math.abs(Date.now() - updatedMs) <= 22000;
+                if (!changedSinceAttach && !isRecentByWallClock) return;
+
+                if (data?.status === 'offline') {
+                  this.statusCallbacks.forEach((cb) => cb('offline'));
+                  if (this.partnerHasAckedRoom && changedSinceAttach) {
+                    this.skipCallbacks.forEach((cb) => cb('disconnected'));
+                  }
+                } else if (data?.status === 'in_chat') {
+                  this.markPartnerAcked();
+                  this.statusCallbacks.forEach((cb) => cb('online'));
+                } else if (data?.status === 'online') {
+                  this.markPartnerAcked();
+                  const isStillEntering = Date.now() - this.roomJoinedAt < 10000;
+                  this.statusCallbacks.forEach((cb) => cb(isStillEntering ? 'online' : 'idle'));
+                }
+              }
+            );
+          }
+
+          // Ghost-match safeguard: if partner never acks the room within 18s, end cleanly
+          if (this.currentPartnerId) {
+            this.ghostTimeout = setTimeout(() => {
+              if (!this.partnerHasAckedRoom && this.currentRoomId === roomId) {
+                this.statusCallbacks.forEach((cb) => cb('offline'));
+                this.skipCallbacks.forEach((cb) => cb('disconnected'));
+              }
+            }, 18000);
+          }
         } else {
           // One-time fetch on room mount/reload to restore cross-session history
           getDocs(msgsQuery)
@@ -252,12 +338,14 @@ class RoomManager {
       case 'CHAT_MESSAGE': {
         const msg: ChatMessage = data.message;
         if (msg && msg.sender_id !== this.currentUserId) {
+          this.markPartnerAcked();
           this.persistMessageLocally(msg);
           this.dispatchMessage(msg);
         }
         break;
       }
       case 'TYPING': {
+        this.markPartnerAcked();
         this.typingCallbacks.forEach((cb) => cb(data.isTyping));
         break;
       }
@@ -270,10 +358,14 @@ class RoomManager {
         break;
       }
       case 'STATUS': {
+        if (data.status === 'online' || data.status === 'idle') {
+          this.markPartnerAcked();
+        }
         this.statusCallbacks.forEach((cb) => cb(data.status));
         break;
       }
       case 'GAME': {
+        this.markPartnerAcked();
         this.gameCallbacks.forEach((cb) => cb(data.gameData));
         break;
       }
@@ -501,7 +593,11 @@ class RoomManager {
         roomId: this.currentRoomId,
         status,
       }));
+      return;
     }
+
+    const dbStatus = status === 'online' ? 'in_chat' : status === 'idle' ? 'online' : 'offline';
+    this.syncOwnUserStatus(dbStatus, status === 'offline');
   }
 
   public sendFriendAddSignal(partnerProfile: UserProfile) {
@@ -746,6 +842,16 @@ class RoomManager {
       this.firestoreMsgsUnsub = null;
     }
 
+    if (this.ghostTimeout) {
+      clearTimeout(this.ghostTimeout);
+      this.ghostTimeout = null;
+    }
+
+    if (this.firestorePartnerUnsub) {
+      try { this.firestorePartnerUnsub(); } catch (e) {}
+      this.firestorePartnerUnsub = null;
+    }
+
     if (this.firestoreRoomUnsub) {
       try { this.firestoreRoomUnsub(); } catch (e) {}
       this.firestoreRoomUnsub = null;
@@ -758,6 +864,9 @@ class RoomManager {
     this.statusCallbacks.clear();
     this.knownMsgIds.clear();
     this.lastRawMessages = null;
+    this.partnerHasAckedRoom = false;
+    this.lastUserStatusSyncAt = 0;
+    this.lastSyncedUserStatus = null;
     this.roomJoinedAt = 0;
     this.lastHandledFsGameT = 0;
     this.currentRoomId = null;

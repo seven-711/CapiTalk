@@ -1128,6 +1128,12 @@ service cloud.firestore {
       allow delete: if true;
     }
 
+    // 19. App Settings (Read-only from client; Admin SDK writes only)
+    match /app_settings/{settingId} {
+      allow read: if true;
+      allow create, update, delete: if false;
+    }
+
     // ===============================================================
     // Default Deny Rule (All other collections and subcollections)
     // ===============================================================

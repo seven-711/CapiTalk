@@ -4,6 +4,10 @@ import { getAdminDb } from '@/lib/firebase/admin';
 import { COLLECTIONS } from '@/lib/firebase/client';
 import { verifyAdminToken } from '@/lib/auth/adminCrypto';
 
+function isFirestoreNotFound(err: any): boolean {
+  return err?.code === 5 || err?.code === 'not-found' || String(err?.message || '').includes('NOT_FOUND');
+}
+
 export async function POST(req: Request) {
   try {
     const adminToken =
@@ -12,10 +16,10 @@ export async function POST(req: Request) {
     const isAdmin = Boolean(adminToken && verifyAdminToken(adminToken).valid);
 
     const body = await req.json();
-    const { action, postId, userId, pseudonyms, isPinned } = body || {};
+    const { action, postId, postIds, userId, pseudonyms, isPinned } = body || {};
 
-    if (!postId || !action) {
-      return NextResponse.json({ success: false, error: 'Missing postId or action.' }, { status: 400 });
+    if (!action) {
+      return NextResponse.json({ success: false, error: 'Missing moderation action.' }, { status: 400 });
     }
 
     const adminDb = getAdminDb();
@@ -26,29 +30,105 @@ export async function POST(req: Request) {
       );
     }
 
+    if (action === 'approve_batch') {
+      if (!isAdmin) {
+        return NextResponse.json({ success: false, error: 'Admin authorization required.' }, { status: 401 });
+      }
+      const cleanIds: string[] = Array.isArray(postIds)
+        ? Array.from(new Set(postIds.map((id: any) => String(id || '').trim()).filter(Boolean)))
+        : [];
+      if (cleanIds.length === 0) {
+        return NextResponse.json({ success: false, error: 'Missing postIds.' }, { status: 400 });
+      }
+
+      const cappedIds = cleanIds.slice(0, 100);
+      const approvedIds: string[] = [];
+      const failedIds: string[] = [];
+
+      const batch = adminDb.batch();
+      for (const id of cappedIds) {
+        batch.update(adminDb.collection(COLLECTIONS.FREEDOM_POSTS).doc(id), { status: 'approved' });
+      }
+
+      try {
+        await batch.commit();
+        approvedIds.push(...cappedIds);
+      } catch (batchErr: any) {
+        // Fallback per-doc if one doc was concurrently deleted so remaining valid notes still approve.
+        if (!isFirestoreNotFound(batchErr)) {
+          throw batchErr;
+        }
+        const results = await Promise.allSettled(
+          cappedIds.map((id) =>
+            adminDb.collection(COLLECTIONS.FREEDOM_POSTS).doc(id).update({ status: 'approved' })
+          )
+        );
+        results.forEach((res, idx) => {
+          if (res.status === 'fulfilled') approvedIds.push(cappedIds[idx]);
+          else failedIds.push(cappedIds[idx]);
+        });
+      }
+
+      if (approvedIds.length === 0) {
+        return NextResponse.json({ success: false, error: 'No matching posts found to approve.' }, { status: 404 });
+      }
+
+      return NextResponse.json({ success: true, status: 'approved', approvedIds, failedIds });
+    }
+
+    if (!postId) {
+      return NextResponse.json({ success: false, error: 'Missing postId.' }, { status: 400 });
+    }
+
     const postRef = adminDb.collection(COLLECTIONS.FREEDOM_POSTS).doc(postId);
+
+    if (action === 'approve') {
+      if (!isAdmin) {
+        return NextResponse.json({ success: false, error: 'Admin authorization required.' }, { status: 401 });
+      }
+      try {
+        await postRef.update({ status: 'approved' });
+        return NextResponse.json({ success: true, status: 'approved' });
+      } catch (err: any) {
+        if (isFirestoreNotFound(err)) {
+          return NextResponse.json({ success: false, error: 'Post not found.' }, { status: 404 });
+        }
+        throw err;
+      }
+    }
+
+    if (action === 'pin') {
+      if (!isAdmin) {
+        return NextResponse.json({ success: false, error: 'Admin authorization required.' }, { status: 401 });
+      }
+      let nextPinned = isPinned;
+      if (typeof nextPinned !== 'boolean') {
+        const snap = await postRef.get();
+        if (!snap.exists) {
+          return NextResponse.json({ success: false, error: 'Post not found.' }, { status: 404 });
+        }
+        nextPinned = !Boolean(snap.data()?.is_pinned);
+      }
+      try {
+        await postRef.update({
+          is_pinned: nextPinned,
+          pinned_at: nextPinned ? new Date().toISOString() : null,
+        });
+        return NextResponse.json({ success: true, is_pinned: nextPinned });
+      } catch (err: any) {
+        if (isFirestoreNotFound(err)) {
+          return NextResponse.json({ success: false, error: 'Post not found.' }, { status: 404 });
+        }
+        throw err;
+      }
+    }
+
     const snap = await postRef.get();
     if (!snap.exists) {
       return NextResponse.json({ success: false, error: 'Post not found.' }, { status: 404 });
     }
 
     const postData = snap.data() || {};
-
-    if (action === 'approve' || action === 'pin') {
-      if (!isAdmin) {
-        return NextResponse.json({ success: false, error: 'Admin authorization required.' }, { status: 401 });
-      }
-      if (action === 'approve') {
-        await postRef.update({ status: 'approved' });
-        return NextResponse.json({ success: true, status: 'approved' });
-      }
-      const nextPinned = typeof isPinned === 'boolean' ? isPinned : !Boolean(postData.is_pinned);
-      await postRef.update({
-        is_pinned: nextPinned,
-        pinned_at: nextPinned ? new Date().toISOString() : null,
-      });
-      return NextResponse.json({ success: true, is_pinned: nextPinned });
-    }
 
     if (action === 'comment') {
       const { commentData } = body || {};

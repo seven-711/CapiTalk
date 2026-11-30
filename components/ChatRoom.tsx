@@ -247,6 +247,11 @@ export const ChatRoom: React.FC = () => {
   const lastPartnerHeartbeatRef = useRef<number>(Date.now());
   const hiddenTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  const partnerStatusRef = useRef<'online' | 'idle' | 'offline'>('online');
+  useEffect(() => {
+    partnerStatusRef.current = partnerStatus;
+  }, [partnerStatus]);
+
   // Listen to realtime theme & status sync signals from partner
   useEffect(() => {
     const unsubTheme = roomManager.onThemeChange((newTheme) => {
@@ -339,7 +344,7 @@ export const ChatRoom: React.FC = () => {
     const watchdogInterval = setInterval(() => {
       if (!partnerLeft && !isBotPartner) {
         const timeSinceLastHeartbeat = Date.now() - lastPartnerHeartbeatRef.current;
-        if (timeSinceLastHeartbeat > 15000 && partnerStatus !== 'offline') {
+        if (timeSinceLastHeartbeat > 15000 && partnerStatusRef.current !== 'offline') {
           setPartnerStatus('offline');
         }
       }
@@ -417,7 +422,7 @@ export const ChatRoom: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       roomManager.sendStatusSignal('offline');
     };
-  }, [partnerLeft, partnerStatus, broadcastMyStatus]);
+  }, [partnerLeft, broadcastMyStatus, partner?.id, activeRoom?.id]);
 
   // When partner is typing or sends a message, ensure their status is marked as online
   useEffect(() => {

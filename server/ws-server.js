@@ -7,10 +7,18 @@
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 4000;
+const RECENT_RELAXATION_MS = 3000;
 const wss = new WebSocketServer({ port: PORT });
 
 // Map: userId -> { ws, user, filter, joinedAt }
 const queue = new Map();
+
+// Re-evaluate queued users every 500ms so mutual 3-second skip relaxation triggers cleanly
+setInterval(() => {
+  if (queue.size >= 2) {
+    tryMatchInQueue();
+  }
+}, 500);
 // Map: userId -> { ws, roomId, partnerId }
 const rooms = new Map();
 // Map: roomId -> Set<userId>
@@ -89,17 +97,22 @@ function broadcastToRoom(roomId, senderId, data) {
 
 function tryMatchInQueue() {
   const entries = Array.from(queue.values());
+  const matchedIds = new Set();
+  const now = Date.now();
 
   for (let i = 0; i < entries.length; i++) {
-    for (let j = i + 1; j < entries.length; j++) {
-      const a = entries[i];
-      const b = entries[j];
+    const a = entries[i];
+    if (!a || matchedIds.has(a.user.id)) continue;
 
-      // Validate both websockets are still live and open
-      if (!a.ws || a.ws.readyState !== 1) {
-        queue.delete(a.user.id);
-        continue;
-      }
+    if (!a.ws || a.ws.readyState !== 1) {
+      queue.delete(a.user.id);
+      continue;
+    }
+
+    for (let j = i + 1; j < entries.length; j++) {
+      const b = entries[j];
+      if (!b || matchedIds.has(b.user.id)) continue;
+
       if (!b.ws || b.ws.readyState !== 1) {
         queue.delete(b.user.id);
         continue;
@@ -114,11 +127,15 @@ function tryMatchInQueue() {
         continue;
       }
 
-      // Check anti-immediate rematch cooldown (prevents users from instantly matching again after skipping)
+      // Mutually relax recent-partner cooldown only after both users have waited 3 seconds
       const aRecentB = Array.isArray(a.recentPartnerIds) && a.recentPartnerIds.includes(b.user.id);
       const bRecentA = Array.isArray(b.recentPartnerIds) && b.recentPartnerIds.includes(a.user.id);
-      if (aRecentB || bRecentA) {
-        console.log(`[Queue] Cooldown: prevented immediate rematch between ${a.user.username} and ${b.user.username}.`);
+      const bothWaitedFallback =
+        typeof a.joinedAt === 'number' &&
+        typeof b.joinedAt === 'number' &&
+        now - a.joinedAt >= RECENT_RELAXATION_MS &&
+        now - b.joinedAt >= RECENT_RELAXATION_MS;
+      if ((aRecentB || bRecentA) && !bothWaitedFallback) {
         continue;
       }
 
@@ -126,7 +143,8 @@ function tryMatchInQueue() {
       const bMatchesA = filterMatches(b.filter, b.user, a.user);
 
       if (aMatchesB && bMatchesA) {
-        // Remove from queue
+        matchedIds.add(a.user.id);
+        matchedIds.add(b.user.id);
         queue.delete(a.user.id);
         queue.delete(b.user.id);
 
@@ -148,7 +166,7 @@ function tryMatchInQueue() {
         send(b.ws, matchPayload);
 
         console.log(`[Match] ${a.user.username} <-> ${b.user.username} | Room: ${roomId}`);
-        return;
+        break;
       }
     }
   }

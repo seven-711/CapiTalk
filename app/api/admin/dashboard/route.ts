@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getAdminDb } from '@/lib/firebase/admin';
+import { FREEDOM_WALL_SETTINGS_DOC, getAdminDb, getRequireNoteApproval } from '@/lib/firebase/admin';
 import { COLLECTIONS } from '@/lib/firebase/client';
 import { verifyAdminToken } from '@/lib/auth/adminCrypto';
+
+export const dynamic = 'force-dynamic';
 
 function authorizeAdmin(req: Request): boolean {
   const token =
@@ -17,22 +19,32 @@ export async function GET(req: Request) {
 
   const adminDb = getAdminDb();
   if (!adminDb) {
-    return NextResponse.json({ success: true, reports: [], feedback: [], bannedUsers: [] });
+    return NextResponse.json({
+      success: true,
+      adminConfigured: false,
+      requireNoteApproval: true,
+      reports: [],
+      feedback: [],
+      bannedUsers: [],
+    }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
   try {
-    const [reportsSnap, feedbackSnap, bansSnap] = await Promise.all([
+    const [reportsSnap, feedbackSnap, bansSnap, requireNoteApproval] = await Promise.all([
       adminDb.collection(COLLECTIONS.REPORTS).orderBy('created_at', 'desc').limit(100).get(),
       adminDb.collection(COLLECTIONS.FEEDBACK).orderBy('created_at', 'desc').limit(100).get(),
       adminDb.collection(COLLECTIONS.BANNED_USERS).limit(200).get(),
+      getRequireNoteApproval(adminDb),
     ]);
 
     return NextResponse.json({
       success: true,
+      adminConfigured: true,
+      requireNoteApproval,
       reports: reportsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
       feedback: feedbackSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
       bannedUsers: bansSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
-    });
+    }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err: any) {
     console.error('[admin/dashboard GET] Error:', err);
     return NextResponse.json({ success: false, error: err?.message || 'Failed to load admin data' }, { status: 500 });
@@ -173,6 +185,25 @@ export async function POST(req: Request) {
         }),
       ]);
       return NextResponse.json({ success: true, id: broadcastId });
+    }
+
+    if (action === 'set_note_approval') {
+      const { requireNoteApproval } = body || {};
+      if (typeof requireNoteApproval !== 'boolean') {
+        return NextResponse.json(
+          { success: false, error: 'requireNoteApproval boolean is required.' },
+          { status: 400 }
+        );
+      }
+      await adminDb.collection(COLLECTIONS.APP_SETTINGS).doc(FREEDOM_WALL_SETTINGS_DOC).set(
+        {
+          id: FREEDOM_WALL_SETTINGS_DOC,
+          require_note_approval: requireNoteApproval,
+          updated_at: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      return NextResponse.json({ success: true, requireNoteApproval });
     }
 
     return NextResponse.json({ success: false, error: 'Unsupported action.' }, { status: 400 });
