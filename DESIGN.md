@@ -1,47 +1,50 @@
-# Gumroad — Style Reference
-> Pink coin on a cream sketchbook. Warm off-white canvas, inky geometric type, and a single hot-pink coin mascot stamped across every page like a sticker on a notebook.
+# MindMarket — Style Reference
+> Warm storybook on cream paper — a friendly editorial canvas where oversized Inter headlines and paper-cut characters share a sunlit, sticker-soft surface.
 
 **Theme:** light
 
-Gumroad is a warm-cream canvas stamped with a single hand-drawn pink coin motif and an inky geometric sans. The off-white #f4f4f0 background feels like a sketchbook page; black type and black filled buttons land on it with the weight of a marker stroke. Surfaces stay flat — white cards sit on the warm canvas with thin gray hairline borders rather than shadows. Saturated color appears in small, deliberate punctuation: a pink coin mascot, yellow and green accent swatches used as inline color markers, and the occasional red highlight. The tone is informal, creator-first, anti-corporate — typography is tight, tracking pulls negative on display sizes, and the type scale stretches from 14px body up to 192px hero type, all from one family. Components are utility-shaped (4px radii on inputs and buttons, 16–24px on larger cards) and never decorated with gradients or glow.
+Source measurements are normalized; roles and recommendations are interpreted. Font summary lists are independent, not paired by position. HTML examples are reconstructions, not source components.
+
+MindMarket is a warm, illustrated editorial system built on a cream-paper canvas rather than stark white, with massive Inter display type that fills the frame and a single vivid green accent that anchors the brand across navigation strokes, borders, and hero fills. The visual language borrows from paper-cut storybook illustration — flat, vibrant character art sits directly on warm neutral backgrounds, never on photographic or gradient surfaces, and the UI chrome is deliberately minimal so the artwork leads. Components are generously rounded (50–64px radii on cards and nav), creating a soft, sticker-like quality. Color behaves decoratively rather than functionally: the green, blue, red, and yellow accents repeat across illustrations and are used sparingly in UI as borders, icon accents, and surface highlights rather than as a strict semantic state system. The overall density is breathable and confident — few elements per screen, enormous type, wide margins, and the cream canvas doing the structural work that shadow systems usually handle in product UIs.
 
 ## Tokens — Colors
 
 | Name | Value | Token | Role |
 |------|-------|-------|------|
-| Canvas Cream | `#f4f4f0` | `--color-canvas-cream` | Page background, input fills, and the warm base layer every other surface sits on |
-| Paper White | `#ffffff` | `--color-paper-white` | Card and product-tile surfaces elevated above the cream canvas |
-| Ink Black | `#000000` | `--color-ink-black` | Dark supporting neutral for text, icons, and strong contrast. Do not promote it to the primary CTA color |
-| Graphite | `#242423` | `--color-graphite` | Secondary text and input borders; reads as a softened black when true black would feel too harsh against cream |
-| Hairline | `#d1d5dc` | `--color-hairline` | Card and button borders, dividers, and ghost-button outlines |
-| Coin Pink | `#ff90e8` | `--color-coin-pink` | Brand mascot coin fills, decorative accents, and the single chromatic signature of the product |
-| Highlight Yellow | `#ffc900` | `--color-highlight-yellow` | Accent swatches and small punctuation marks — never backgrounds of full components |
-| Highlight Lime | `#f1f333` | `--color-highlight-lime` | Accent swatches used alongside yellow as a paired color-marker system |
-| Highlight Vermillion | `#dc341e` | `--color-highlight-vermillion` | Accent swatch for the third color in the marker trio; reserved for emphasis only |
+| Fresh Grass | `#8ed462` | `--color-fresh-grass` | Primary brand accent — navigation strokes, card borders, decorative highlights. The single chromatic anchor that ties the cream canvas to the brand identity |
+| Cream Paper | `#f5f1e4` | `--color-cream-paper` | Dominant page background and soft card surface. Warm off-white that replaces stark white as the structural canvas |
+| Ink Black | `#2c2e2a` | `--color-ink-black` | Primary text, icons, nav borders, and the dominant hairline border color. Warm near-black that reads softer than pure black on cream |
+| Pure White | `#ffffff` | `--color-pure-white` | Elevated card surfaces, floating nav background, text on dark illustrations. The highest surface level in the stack |
+| Sandstone | `#e0dbce` | `--color-sandstone` | Secondary surface tone for inset or recessed card states. Slightly deeper than the cream canvas |
+| Stone Gray | `#80827f` | `--color-stone-gray` | Muted body text and secondary link borders. The only true mid-gray for de-emphasized content |
+| Hairline Mist | `#d5d5d4` | `--color-hairline-mist` | Subtle nav dividers and low-contrast borders. Barely visible structural lines |
+| Pure Ink | `#000000` | `--color-pure-ink` | Icon fills, body text on light surfaces, and high-contrast borders. Used where maximum contrast is needed against the cream |
+| Sky Pop | `#2ba0ff` | `--color-sky-pop` | Decorative illustration accent and card border accent. Vivid blue used illustratively and as a small functional punctuation in icon dots |
+| Coral Pop | `#ff705d` | `--color-coral-pop` | Red outline accent for tags, dividers, and focused UI edges. Do not promote it to the primary CTA color |
+| Sunshine Pop | `#f5e211` | `--color-sunshine-pop` | Footer highlight and decorative illustration accent. Bright yellow used sparingly for warmth and playfulness |
 
 ## Tokens — Typography
 
-### ABC Favorit — The sole type family across the system — used for headings, body, buttons, inputs, and even icons. Weights split into 400 (body/UI), 500 (emphasis, prices, nav), 700 (display and oversized marketing type). Letter-spacing pulls negative on every step above 24px, reaching -0.029em at 192px, which tightens the geometric forms into a confident, almost stencil-like display voice. The stylistic alternates ss04 and ss11 are always on and shape the personality of every glyph. · `--font-abc-favorit`
-- **Substitute:** Inter (closest freely available geometric grotesque with similar apertures) or General Sans
-- **Weights:** 400, 500, 700
-- **Sizes:** 14, 16, 18, 20, 24, 30, 36, 48, 72, 96, 192
-- **Line height:** 1.20 (body), 0.90–1.00 (display)
-- **Letter spacing:** Tracking is negative on every step: -0.0020em at 14px, -0.0040em at 16px, -0.0060em at 18px, -0.0080em at 20px, -0.0110em at 24px, -0.0130em at 30px, -0.0170em at 36px, -0.0200em at 48px, -0.0220em at 72px, -0.0250em at 96px, -0.0290em at 192px
-- **OpenType features:** `"ss04" on, "ss11" on`
-- **Role:** The sole type family across the system — used for headings, body, buttons, inputs, and even icons. Weights split into 400 (body/UI), 500 (emphasis, prices, nav), 700 (display and oversized marketing type). Letter-spacing pulls negative on every step above 24px, reaching -0.029em at 192px, which tightens the geometric forms into a confident, almost stencil-like display voice. The stylistic alternates ss04 and ss11 are always on and shape the personality of every glyph.
+### Inter — Single-family system: Inter carries everything from 9px micro-labels to 144px display headlines. The use of Inter at display scale is a signature choice — most editorial systems reach for a serif or custom display face; MindMarket trusts Inter's geometric clarity at extreme sizes, relying on tight letter-spacing (-0.06em at 140px+) and aggressive line-height compression (0.95–1.15) to create visual weight without switching families. · `--font-inter`
+- **Substitute:** Inter (Google Fonts) — no substitute needed
+- **Weights:** 400, 500
+- **Sizes:** 9px, 15px, 17px, 18px, 20px, 30px, 53px, 81px, 140px, 144px
+- **Line height:** 0.95–2.00 (display 0.95–1.20, body 1.50)
+- **Letter spacing:** -0.06em at 81px and above, -0.04em at 53px, normal at body sizes
+- **Role:** Single-family system: Inter carries everything from 9px micro-labels to 144px display headlines. The use of Inter at display scale is a signature choice — most editorial systems reach for a serif or custom display face; MindMarket trusts Inter's geometric clarity at extreme sizes, relying on tight letter-spacing (-0.06em at 140px+) and aggressive line-height compression (0.95–1.15) to create visual weight without switching families.
 
 ### Type Scale
 
-| Role | Size | Line Height | Letter Spacing | Token |
-|------|------|-------------|----------------|-------|
-| caption | 14px | 1.43 | -0.028px | `--text-caption` |
-| body-sm | 16px | 1.5 | -0.064px | `--text-body-sm` |
-| body | 18px | 1.56 | -0.108px | `--text-body` |
-| subheading | 24px | 1.33 | -0.264px | `--text-subheading` |
-| heading-sm | 30px | 1.38 | -0.39px | `--text-heading-sm` |
-| heading | 36px | 1.4 | -0.612px | `--text-heading` |
-| heading-lg | 48px | 1.25 | -0.96px | `--text-heading-lg` |
-| display | 96px | 1 | -2.4px | `--text-display` |
+| Role | Family | Weight | Size | Line Height | Letter Spacing | Token |
+|------|--------|--------|------|-------------|----------------|-------|
+| body-sm | — | — | 15px | 1.5 | — | `--text-body-sm` |
+| body-lg | — | — | 18px | 1.5 | — | `--text-body-lg` |
+| subheading | — | — | 20px | 1.25 | — | `--text-subheading` |
+| heading-sm | — | — | 30px | 1.2 | — | `--text-heading-sm` |
+| heading | — | — | 53px | 1.15 | -2.12px | `--text-heading` |
+| heading-lg | — | — | 81px | 1.2 | -4.86px | `--text-heading-lg` |
+| display | — | — | 140px | 0.95 | -8.4px | `--text-display` |
+| display-lg | — | — | 144px | 0.95 | -8.64px | `--text-display-lg` |
 
 ## Tokens — Spacing & Shapes
 
@@ -54,154 +57,149 @@ Gumroad is a warm-cream canvas stamped with a single hand-drawn pink coin motif 
 | Name | Value | Token |
 |------|-------|-------|
 | 4 | 4px | `--spacing-4` |
-| 8 | 8px | `--spacing-8` |
-| 12 | 12px | `--spacing-12` |
-| 16 | 16px | `--spacing-16` |
-| 24 | 24px | `--spacing-24` |
-| 32 | 32px | `--spacing-32` |
-| 36 | 36px | `--spacing-36` |
-| 40 | 40px | `--spacing-40` |
-| 48 | 48px | `--spacing-48` |
-| 56 | 56px | `--spacing-56` |
-| 64 | 64px | `--spacing-64` |
-| 80 | 80px | `--spacing-80` |
-| 96 | 96px | `--spacing-96` |
-| 128 | 128px | `--spacing-128` |
-| 160 | 160px | `--spacing-160` |
-| 224 | 224px | `--spacing-224` |
+| 20 | 20px | `--spacing-20` |
+| 60 | 60px | `--spacing-60` |
+| 136 | 136px | `--spacing-136` |
+| 216 | 216px | `--spacing-216` |
 
 ### Border Radius
 
 | Element | Value |
 |---------|-------|
-| cards | 16px |
-| tiles | 24px |
-| inputs | 4px |
-| buttons | 4px |
+| nav | 50px |
+| cards | 50px |
+| small | 10px |
+| buttons | 50px |
+| illustration-containers | 63.75px |
 
 ### Layout
 
 - **Page max-width:** 1200px
-- **Section gap:** 40-48px
-- **Card padding:** 24-32px
-- **Element gap:** 8-16px
+- **Section gap:** 80-120px
+- **Card padding:** 20-21px
+- **Element gap:** 17-21px
 
 ## Components
 
-### Filled Black Button
-**Role:** Primary action — the only solid-color button in the system
+### Floating Pill Navigation Bar
+**Role:** Primary site navigation container
 
-#000000 background, #ffffff text in ABC Favorit 16px / 500, 4px radius, 12px 24px padding, no border. Used for the main CTA on each page (e.g. 'Start selling'). Text is the only white element allowed to sit on black; never put a colored fill behind it.
+White (#ffffff) pill-shaped bar with 50px border-radius, floating over the cream canvas with generous margins. Contains brand logo container (rounded square, ~40px), nav links at 15px Inter 500 in #2c2e2a with 17–20px horizontal padding, a circular green menu icon button, and a CTA. The entire bar reads as a single soft pill, not a rectangular header.
 
-### Ghost Outline Button
-**Role:** Secondary action paired next to the filled black button
+### Brand Logo Container
+**Role:** Brand mark housing
 
-Transparent background on the cream canvas, #000000 text in 16px / 500, 1px border in #d1d5dc, 4px radius, 12px 24px padding. Reads as the soft counterpart to the black filled button.
+Small rounded square (10–20px radius) containing the MindMarket mark, paired with the wordmark in 15–17px Inter 500 #2c2e2a. Sits at the left edge of the nav pill.
 
-### Search Input
-**Role:** Marketplace search field embedded inline in the hero
+### Primary CTA Button
+**Role:** Main action trigger (no distinct CTA background color)
 
-#ffffff background, 1px #d1d5dc border, 4px radius, 12px 16px padding. Placeholder in #242423 at 16px / 400. Trailing search icon button is a square 40×40 inset in the same border color.
+Light/white pill button with 50px radius, ~11px vertical and 20px horizontal padding, 15px Inter 500 #2c2e2a text reading 'Get a quote'. Features a small circular icon accent (blue #2ba0ff or similar) embedded at the right edge as a visual action indicator. The button is a ghost/light style — not a filled chromatic action.
 
-### Nav Pill (Active)
-**Role:** Currently selected top-nav item
+### Menu Toggle Button
+**Role:** Navigation menu trigger
 
-#000000 pill with #ffffff text in 14px / 500, full-radius (9999px), 6px 12px padding. Sits inline with the regular text-nav links to mark the active page.
+Circular button (~40px diameter) with #8ed462 green fill and a dark menu icon. Sits at the right edge of the nav pill, before the CTA.
 
-### Stat Badge
-**Role:** Inline social-proof chip — the '8.9K ★' marker beside the wordmark
+### Content Card
+**Role:** Feature/service content container
 
-#ffffff background, 1px #000000 border, full-radius (9999px), 4px 8px padding. Text in ABC Favorit 14px / 500 in #000000. Star icon inline.
+White (#ffffff) surface with 50–64px border-radius, 21px internal padding. Contains a heading, body text, and a CTA. Hairline border optional. Used for 'No more chaos' type messaging blocks and service descriptions.
 
-### Product Tile Card
-**Role:** White card showing a creator's product preview in the marketplace
+### Service Card Link
+**Role:** Navigable service entry
 
-#ffffff background, 1px #d1d5dc border, 16px radius, no shadow. Internal layout: 12px row gap between thumbnail image, title (ABC Favorit 18px / 500), and price (ABC Favorit 16px / 500 in #000000). Tile sits on the cream canvas with 32px gap between siblings in a grid.
+White card with a #ff705d coral filled button (pill shape, 50px radius) as the action trigger. The coral fill is the most prominent chromatic action surface on the site and is reserved for service-level CTAs rather than global actions.
 
-### Feature Card
-**Role:** Larger content block used in feature sections like 'Sell anything' and 'Make your own road'
+### Hero Display Block
+**Role:** Above-the-fold headline area
 
-#ffffff background, 1px #d1d5dc border, 24px radius, 32–40px internal padding. Heading at ABC Favorit 30–36px / 500 in #000000, optional supporting copy at 16px / 400 in #242423. Generous breathing room — no shadows, only the hairline border to define the edge.
+Full-bleed cream canvas section. Headline at 140–144px Inter weight 500, #2c2e2a, letter-spacing -0.06em, line-height 0.95. Subheadline at 17–20px weight 400. The headline is the dominant visual element — no competing imagery above the fold except the illustration bleeding from below.
 
-### Phone Mockup Frame
-**Role:** Decorative device frame that holds a product screenshot inside feature cards
+### Illustration Hero Panel
+**Role:** Decorative character art section
 
-Outlined phone illustration in #242423 stroke, white screen, 16px radius on the device, content (a small product card) inset with 8px padding. Always rendered as a flat illustration, never a photo.
+Paper-cut style character illustrations with flat color fills in green, blue, coral, yellow, purple, and white. Characters are dynamic, overlapping, and sit directly on the cream canvas. No frames, no rounded clipping — the art is the container. Used as hero and section dividers.
 
-### Pink Coin Mascot
-**Role:** Signature decorative element scattered across hero and feature sections
+### Inline Text Link
+**Role:** Navigable text link
 
-Flat hot-pink #ff90e8 ellipse with a 1px #000000 stroke, 45° tilt, centered black 'G' set in ABC Favorit 700. Used at 60–160px sizes; always floating, never as a clickable element.
+#2c2e2a or #80827f text with an underline or hairline border in matching color. 15–18px Inter 400. Links carry a #80827f border-bottom as their visual affordance, not a chromatic color change.
 
-### Color Marker Swatch
-**Role:** Tiny inline color chip used as a decorative period or bullet
+### Footer Accent Block
+**Role:** Footer highlight surface
 
-Small 8–12px square or circle in #ffc900, #f1f333, #dc341, or #ff90e8. Placed inline with text as a playful replacement for a dot or comma. Never carries information on its own.
-
-### Footer Link
-**Role:** Low-weight secondary navigation
-
-ABC Favorit 14px / 400 in #242423, no underline, 8px vertical gap between siblings. Hover state lifts to #000000.
+#f5e211 yellow fill section at the page bottom. Solid vivid yellow as a warm closing band. Contrasts sharply with the cream canvas above.
 
 ## Do's and Don'ts
 
 ### Do
-- Use ABC Favorit with 'ss04' and 'ss11' feature settings on at all times — these alternates are part of the brand voice.
-- Set the page background to #f4f4f0 and every card surface to #ffffff with a 1px #d1d5dc border; never use shadows to separate layers.
-- Make the primary action a solid #000000 button with white text at 4px radius — the only filled button in the system.
-- Keep all display type from 30px upward with negative letter-spacing reaching -2.4px at 96px; tracking is part of the aesthetic.
-- Use the pink coin (#ff90e8) only as the mascot and as one item in the yellow / lime / vermillion / pink marker palette; never as a button background.
-- Pad section blocks with 40–48px vertical rhythm and 12–16px between UI elements; use 58px horizontal page padding on hero areas.
-- Round cards at 16px (product tiles) or 24px (feature cards) and round buttons, inputs, and nav pills at 4px or 9999px — never an intermediate value.
+- Use #f5f1e4 cream as the page canvas — never #ffffff as the primary background. White is reserved for elevated cards and the floating nav.
+- Set border-radius to 50px for all cards, buttons, and nav containers. Use 63.75px for illustration containers and 10px for inline micro-elements like tag chips.
+- Set display headlines at 140–144px Inter weight 500 with letter-spacing -0.06em and line-height 0.95. This is the system's signature scale — shrinking to 53–81px for section headings.
+- Use #8ed462 green as the only brand-structural accent in UI chrome (nav strokes, borders, toggle fills). Never use it for body text or large surface fills.
+- Use #2c2e2a for all primary text, borders, and icons. Never use pure #000000 for large body text on cream — it creates harsh contrast against the warm canvas.
+- Embed a small chromatic circle icon (blue, green, or coral) inside CTA buttons as the action affordance, rather than relying on background fill to signal interactivity.
+- Float the navigation as a single white pill bar with 50px radius, centered or full-width with generous margin, rather than as a traditional rectangular header bar.
 
 ### Don't
-- Don't add box-shadows to cards, buttons, or navigation; the system expresses depth with hairline #d1d5dc borders only.
-- Don't introduce gradients — the palette is fully flat; color appears as solid fills only.
-- Don't use blue, purple, or any hue outside the cream / black / pink / yellow / lime / vermillion set.
-- Don't create a colored CTA — black is the only filled button color; secondary actions are ghost-outlined in #d1d5dc.
-- Don't set body text below 14px or use anything other than ABC Favorit (or its substitute) for the entire interface.
-- Don't set the canvas to pure #ffffff; the warm #f4f4f0 cream is what makes the system feel like a sketchbook rather than a blank app shell.
-- Don't use the accent colors (#ffc900, #f1f333, #dc341e) as full backgrounds of components — they live only as small swatches and inline punctuation.
+- Don't introduce a second typeface for display headings — Inter at extreme sizes with tight tracking is the system's defining choice.
+- Don't use the accent colors (blue, coral, yellow) as functional states for success/error/warning — they are decorative illustration accents only.
+- Don't use sharp corners (0–4px radius) on cards or buttons — the system reads as sticker-soft and relies on generous rounding for its identity.
+- Don't place white cards directly on white backgrounds — always separate card surfaces from the cream canvas with either the white-on-cream elevation contrast or a hairline border.
+- Don't use shadows or gradients for elevation — the cream-to-white surface stack and generous radii handle depth without shadow.
+- Don't use more than one chromatic accent per UI component — buttons are either green-structural, coral-action, or light-ghost with a single icon dot, never multicolor.
+- Don't reduce display type below 53px for primary page headings — the system's authority comes from extreme scale, and shrinking it collapses the editorial feel.
 
 ## Surfaces
 
 | Level | Name | Value | Purpose |
 |-------|------|-------|---------|
-| 0 | Canvas | `#f4f4f0` | Page-level warm off-white base that all sections sit on |
-| 1 | Card | `#ffffff` | Product tiles, feature cards, and content blocks lifted off the canvas |
-| 2 | Filled Action | `#000000` | The only solid black surface — primary CTA buttons and the active nav pill |
+| 0 | Cream Paper | `#f5f1e4` | Page canvas — the dominant warm background |
+| 1 | Pure White | `#ffffff` | Elevated cards, floating navigation, inset content blocks |
+| 2 | Sandstone | `#e0dbce` | Recessed or secondary surface tone |
+
+## Elevation
+
+MindMarket uses a cream-to-white surface stack and generous border-radii instead of box-shadows for elevation. The floating nav pill sits on the cream canvas without a shadow — its elevation is communicated by the white-on-cream color shift alone. Cards are differentiated from the canvas by surface color, not by drop shadow. This creates a flat, editorial, paper-like feel where everything feels printed rather than digitally raised.
 
 ## Imagery
 
-Illustration-driven, not photographic. The dominant visual motif is a flat hot-pink (#ff90e8) coin with a black 'G' and a thin black outline, scattered at multiple sizes and 45° tilts as a mascot. Secondary visuals are flat product mockups rendered inside a black-outlined phone frame sitting on a white screen. The illustration style is hand-drawn and slightly wobbly — line work is 1–2px black strokes, fills are flat, no gradients or shading. Icons are inline 1px black line glyphs drawn in the same stroke language. Photography is absent; the system relies on creator-product screenshots and vector coin/phone illustrations to carry visual interest.
+Illustration-only visual language. No photography, no product screenshots, no 3D renders. All visuals are flat paper-cut style character illustrations with bold outlines and vivid flat color fills (green, blue, coral, yellow, purple, white). Characters are dynamic and overlapping, with limbs and props extending beyond implied boundaries. Illustrations sit directly on the cream canvas without frames, masks, or rounded clipping containers. The art style is editorial and storybook — human figures with exaggerated proportions, playful poses, and bright personality. Icons are minimal: simple geometric shapes (circles for menu toggles, small dots for CTA affordances) rather than a dedicated icon set. Imagery is decorative atmosphere rather than explanatory — it sets emotional tone for a market research brand that talks about 'real human insights.'
 
 ## Layout
 
-Max-width 1200px centered content with full-bleed cream #f4f4f0 background. Hero is a single centered column — oversized 72–96px headline, a 1–2 line subhead, then a horizontal row containing a black filled CTA plus a white-outlined search input side by side, followed by a small 'Contribute on GitHub' helper line. The mascot coins float as absolute-positioned decorative elements in the hero corners at 45° tilts, breaking the centered alignment. Below the hero, the page flows into a 2-column or 3-column card grid for product tiles and feature blocks, with alternating white card surfaces on the cream canvas separated by 40–48px vertical gaps. The top navigation is a single horizontal bar with the wordmark on the left, text links centered, and 'Log in' plus a black 'Start selling' CTA on the right; an active nav link is marked by a black filled pill behind white text. Sections never alternate dark/light — the whole page stays on cream with white cards.
+Full-bleed sections on a cream canvas, with no fixed max-width grid constraining the illustrations. Content cards (white, 50–64px radius) float within sections and are constrained to ~600–700px width for readability. The hero is a centered headline stack at 140–144px with the illustration bleeding from the bottom edge into the next section. Navigation is a single floating white pill bar, horizontally centered or full-width, sitting above all content. Section rhythm alternates between illustration-led sections (art takes ~60% of the width) and text-card sections (white cards at ~50% width with generous surrounding cream). The page reads top-to-bottom as: floating nav → giant headline hero → illustration panel → text card section → illustration+card split. Vertical spacing between sections is generous (80–120px). No sidebar, no multi-column product grids, no pricing tables — the layout is editorial and single-column in its reading flow, with illustrations providing lateral visual interest.
 
 ## Agent Prompt Guide
 
-Quick Color Reference
-- text: #000000 (primary), #242423 (secondary)
-- background: #f4f4f0 (canvas), #ffffff (cards)
-- border: #d1d5dc (hairline)
-- accent: #ff90e8 (pink coin mascot)
+**Quick Color Reference**
+- text: #2c2e2a
+- background: #f5f1e4 (cream canvas)
+- surface: #ffffff (elevated cards, floating nav)
+- border: #2c2e2a or #80827f
+- accent: #8ed462 (green — structural accent only)
 - primary action: no distinct CTA color
-- secondary marker: #ffc900 / #f1f333 / #dc341e (inline swatches only)
 
-3 Example Component Prompts
+**Example Component Prompts**
+
+1. *Create a hero headline section:* Cream background (#f5f1e4). Headline at 140px Inter weight 500, #2c2e2a, letter-spacing -8.4px, line-height 0.95. Subheadline at 20px weight 400, #2c2e2a, centered or left-aligned. No card wrapper — text sits directly on cream canvas.
+
 No distinct primary action color was observed; use the extracted neutral button treatments instead of inventing a filled CTA color.
 
-2. Product tile card: #ffffff background, 1px #d1d5dc border, 16px radius, 24px padding, no shadow. Thumbnail 16:9 image filling width with 8px radius, 12px gap, then title in ABC Favorit 18px / 500 #000000, then price in 16px / 500 #000000. Sits on the cream canvas in a 3-column grid with 32px gap between tiles.
+3. *Create a content card:* White (#ffffff) surface, 50px border-radius, 21px padding. Heading at 30px Inter weight 500 #2c2e2a, body text at 17px weight 400 #2c2e2a. No shadow, no border. The card sits on the cream (#f5f1e4) canvas.
 
-3. Feature card: #ffffff background, 1px #d1d5dc border, 24px radius, 40px padding. Heading 'Sell anything' in ABC Favorit 36px / 500, #000000, letter-spacing -0.612px, followed by supporting copy in 16px / 400 #242423 with 12px top gap. Optional phone-mockup illustration on the right: 1px #242423 stroke outline, white screen, 16px device radius, flat product preview inside.
+4. *Create a service action card:* White card (50px radius, 21px padding) containing a coral (#ff705d) pill button (50px radius, 11px vertical and 20px horizontal padding, 15px Inter 500 white text, small white circle icon at right). This is the most prominent chromatic action on the site.
+
+5. *Create a footer accent band:* Full-width #f5e211 yellow section at the page bottom, 50px+ padding, serving as a warm closing visual.
 
 ## Similar Brands
 
-- **Substack** — Same off-white canvas, oversized single-family geometric sans for headlines, and a single accent-orange CTA — the anti-corporate creator-platform look.
-- **Buy Me a Coffee** — Same warm cream background, flat illustration mascots, informal tone, and a high-contrast black filled CTA anchoring the hero.
-- **Kofi / Gumroad competitor set** — Shared creator-economy visual language: hairline-bordered cards, 4px-radius controls, and zero box-shadow depth.
-- **Carrd** — Same single-typeface system, tight negative tracking on display, and ultra-flat card surfaces with hairline borders.
+- **Duolingo** — Same playful illustrated character art on warm neutral backgrounds, with flat color fills and paper-cut aesthetic
+- **Headspace** — Similar warm cream canvas, oversized friendly type, and generous rounded radii creating a soft approachable feel
+- **Mailchimp** — Same editorial illustration-led approach with vivid accent colors used decoratively rather than as strict UI states
+- **Figma Config** — Same floating pill navigation pattern and cream/warm-white surface treatment with oversized display type
+- **Notion** — Similar light, breathable layout with minimal UI chrome letting content and illustration lead
 
 ## Quick Start
 
@@ -210,90 +208,79 @@ No distinct primary action color was observed; use the extracted neutral button 
 ```css
 :root {
   /* Colors */
-  --color-canvas-cream: #f4f4f0;
-  --color-paper-white: #ffffff;
-  --color-ink-black: #000000;
-  --color-graphite: #242423;
-  --color-hairline: #d1d5dc;
-  --color-coin-pink: #ff90e8;
-  --color-highlight-yellow: #ffc900;
-  --color-highlight-lime: #f1f333;
-  --color-highlight-vermillion: #dc341e;
+  --color-fresh-grass: #8ed462;
+  --color-cream-paper: #f5f1e4;
+  --color-ink-black: #2c2e2a;
+  --color-pure-white: #ffffff;
+  --color-sandstone: #e0dbce;
+  --color-stone-gray: #80827f;
+  --color-hairline-mist: #d5d5d4;
+  --color-pure-ink: #000000;
+  --color-sky-pop: #2ba0ff;
+  --color-coral-pop: #ff705d;
+  --color-sunshine-pop: #f5e211;
 
   /* Typography — Font Families */
-  --font-abc-favorit: 'ABC Favorit', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* Typography — Scale */
-  --text-caption: 14px;
-  --leading-caption: 1.43;
-  --tracking-caption: -0.028px;
-  --text-body-sm: 16px;
+  --text-body-sm: 15px;
   --leading-body-sm: 1.5;
-  --tracking-body-sm: -0.064px;
-  --text-body: 18px;
-  --leading-body: 1.56;
-  --tracking-body: -0.108px;
-  --text-subheading: 24px;
-  --leading-subheading: 1.33;
-  --tracking-subheading: -0.264px;
+  --text-body-lg: 18px;
+  --leading-body-lg: 1.5;
+  --text-subheading: 20px;
+  --leading-subheading: 1.25;
   --text-heading-sm: 30px;
-  --leading-heading-sm: 1.38;
-  --tracking-heading-sm: -0.39px;
-  --text-heading: 36px;
-  --leading-heading: 1.4;
-  --tracking-heading: -0.612px;
-  --text-heading-lg: 48px;
-  --leading-heading-lg: 1.25;
-  --tracking-heading-lg: -0.96px;
-  --text-display: 96px;
-  --leading-display: 1;
-  --tracking-display: -2.4px;
+  --leading-heading-sm: 1.2;
+  --text-heading: 53px;
+  --leading-heading: 1.15;
+  --tracking-heading: -2.12px;
+  --text-heading-lg: 81px;
+  --leading-heading-lg: 1.2;
+  --tracking-heading-lg: -4.86px;
+  --text-display: 140px;
+  --leading-display: 0.95;
+  --tracking-display: -8.4px;
+  --text-display-lg: 144px;
+  --leading-display-lg: 0.95;
+  --tracking-display-lg: -8.64px;
 
   /* Typography — Weights */
   --font-weight-regular: 400;
   --font-weight-medium: 500;
-  --font-weight-bold: 700;
 
   /* Spacing */
   --spacing-unit: 4px;
   --spacing-4: 4px;
-  --spacing-8: 8px;
-  --spacing-12: 12px;
-  --spacing-16: 16px;
-  --spacing-24: 24px;
-  --spacing-32: 32px;
-  --spacing-36: 36px;
-  --spacing-40: 40px;
-  --spacing-48: 48px;
-  --spacing-56: 56px;
-  --spacing-64: 64px;
-  --spacing-80: 80px;
-  --spacing-96: 96px;
-  --spacing-128: 128px;
-  --spacing-160: 160px;
-  --spacing-224: 224px;
+  --spacing-20: 20px;
+  --spacing-60: 60px;
+  --spacing-136: 136px;
+  --spacing-216: 216px;
 
   /* Layout */
   --page-max-width: 1200px;
-  --section-gap: 40-48px;
-  --card-padding: 24-32px;
-  --element-gap: 8-16px;
+  --section-gap: 80-120px;
+  --card-padding: 20-21px;
+  --element-gap: 17-21px;
 
   /* Border Radius */
-  --radius-md: 4px;
-  --radius-2xl: 16px;
-  --radius-3xl: 24px;
+  --radius-lg: 10px;
+  --radius-2xl: 20px;
+  --radius-3xl: 25.5px;
+  --radius-full: 50px;
+  --radius-full-2: 63.75px;
 
   /* Named Radii */
-  --radius-cards: 16px;
-  --radius-tiles: 24px;
-  --radius-inputs: 4px;
-  --radius-buttons: 4px;
+  --radius-nav: 50px;
+  --radius-cards: 50px;
+  --radius-small: 10px;
+  --radius-buttons: 50px;
+  --radius-illustration-containers: 63.75px;
 
   /* Surfaces */
-  --surface-canvas: #f4f4f0;
-  --surface-card: #ffffff;
-  --surface-filled-action: #000000;
+  --surface-cream-paper: #f5f1e4;
+  --surface-pure-white: #ffffff;
+  --surface-sandstone: #e0dbce;
 }
 ```
 
@@ -302,66 +289,55 @@ No distinct primary action color was observed; use the extracted neutral button 
 ```css
 @theme {
   /* Colors */
-  --color-canvas-cream: #f4f4f0;
-  --color-paper-white: #ffffff;
-  --color-ink-black: #000000;
-  --color-graphite: #242423;
-  --color-hairline: #d1d5dc;
-  --color-coin-pink: #ff90e8;
-  --color-highlight-yellow: #ffc900;
-  --color-highlight-lime: #f1f333;
-  --color-highlight-vermillion: #dc341e;
+  --color-fresh-grass: #8ed462;
+  --color-cream-paper: #f5f1e4;
+  --color-ink-black: #2c2e2a;
+  --color-pure-white: #ffffff;
+  --color-sandstone: #e0dbce;
+  --color-stone-gray: #80827f;
+  --color-hairline-mist: #d5d5d4;
+  --color-pure-ink: #000000;
+  --color-sky-pop: #2ba0ff;
+  --color-coral-pop: #ff705d;
+  --color-sunshine-pop: #f5e211;
 
   /* Typography */
-  --font-abc-favorit: 'ABC Favorit', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* Typography — Scale */
-  --text-caption: 14px;
-  --leading-caption: 1.43;
-  --tracking-caption: -0.028px;
-  --text-body-sm: 16px;
+  --text-body-sm: 15px;
   --leading-body-sm: 1.5;
-  --tracking-body-sm: -0.064px;
-  --text-body: 18px;
-  --leading-body: 1.56;
-  --tracking-body: -0.108px;
-  --text-subheading: 24px;
-  --leading-subheading: 1.33;
-  --tracking-subheading: -0.264px;
+  --text-body-lg: 18px;
+  --leading-body-lg: 1.5;
+  --text-subheading: 20px;
+  --leading-subheading: 1.25;
   --text-heading-sm: 30px;
-  --leading-heading-sm: 1.38;
-  --tracking-heading-sm: -0.39px;
-  --text-heading: 36px;
-  --leading-heading: 1.4;
-  --tracking-heading: -0.612px;
-  --text-heading-lg: 48px;
-  --leading-heading-lg: 1.25;
-  --tracking-heading-lg: -0.96px;
-  --text-display: 96px;
-  --leading-display: 1;
-  --tracking-display: -2.4px;
+  --leading-heading-sm: 1.2;
+  --text-heading: 53px;
+  --leading-heading: 1.15;
+  --tracking-heading: -2.12px;
+  --text-heading-lg: 81px;
+  --leading-heading-lg: 1.2;
+  --tracking-heading-lg: -4.86px;
+  --text-display: 140px;
+  --leading-display: 0.95;
+  --tracking-display: -8.4px;
+  --text-display-lg: 144px;
+  --leading-display-lg: 0.95;
+  --tracking-display-lg: -8.64px;
 
   /* Spacing */
   --spacing-4: 4px;
-  --spacing-8: 8px;
-  --spacing-12: 12px;
-  --spacing-16: 16px;
-  --spacing-24: 24px;
-  --spacing-32: 32px;
-  --spacing-36: 36px;
-  --spacing-40: 40px;
-  --spacing-48: 48px;
-  --spacing-56: 56px;
-  --spacing-64: 64px;
-  --spacing-80: 80px;
-  --spacing-96: 96px;
-  --spacing-128: 128px;
-  --spacing-160: 160px;
-  --spacing-224: 224px;
+  --spacing-20: 20px;
+  --spacing-60: 60px;
+  --spacing-136: 136px;
+  --spacing-216: 216px;
 
   /* Border Radius */
-  --radius-md: 4px;
-  --radius-2xl: 16px;
-  --radius-3xl: 24px;
+  --radius-lg: 10px;
+  --radius-2xl: 20px;
+  --radius-3xl: 25.5px;
+  --radius-full: 50px;
+  --radius-full-2: 63.75px;
 }
 ```

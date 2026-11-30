@@ -48,8 +48,8 @@ export const AnimatedReactionPicker: React.FC<ReactionPickerProps> = ({ onSelect
   return (
     <div
       ref={containerRef}
-      className="inline-flex items-center bg-white border-2 border-black rounded-full shadow-2xl select-none relative z-50 filter-none"
-      style={{ boxShadow: '0 8px 30px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.9)', padding: '5px 8px', gap: '6px' }}
+      className="inline-flex items-center bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-full select-none relative z-50 filter-none"
+      style={{ padding: '5px 8px', gap: '6px' }}
       onClick={(e) => e.stopPropagation()}
     >
       {REACTION_KEYS.map((item) => (
@@ -88,14 +88,14 @@ export const AnimatedReactionBadge: React.FC<{
         e.stopPropagation();
         onClick();
       }}
-      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold transition-all border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:scale-105 active:scale-95 ${
+      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors border hover:scale-105 active:scale-95 ${
         isMe
-          ? 'bg-[#701a31] text-white'
-          : 'bg-white text-black hover:bg-[#fff1f3]'
+          ? 'bg-[#701a31] text-white border-[#701a31]'
+          : 'bg-[var(--surface-card)] text-[var(--text-ink)] border-[var(--border-hairline)] hover:bg-[var(--surface-sandstone)]'
       }`}
     >
       <span className="text-sm sm:text-base leading-none select-none">{item.emoji}</span>
-      <span className="text-xs font-extrabold leading-none">{count}</span>
+      <span className="text-xs font-medium leading-none">{count}</span>
     </button>
   );
 };

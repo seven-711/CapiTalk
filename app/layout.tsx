@@ -1,18 +1,22 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { Inter } from "next/font/google";
 import Script from "next/script";
-import { Poppins } from "next/font/google";
 import "./globals.css";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
 import { cn } from "@/lib/utils";
 
-const poppins = Poppins({
+const inter = Inter({
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
-  variable: "--font-poppins",
+  weight: ["400", "500"],
+  variable: "--font-inter",
   display: "swap",
   fallback: ["system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
 });
+
+export const viewport: Viewport = {
+  colorScheme: "light dark",
+};
 
 export const metadata: Metadata = {
   title: "CapiTalk — Connect Beyond Your Department",
@@ -36,15 +40,19 @@ export const metadata: Metadata = {
   },
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement,m=localStorage.getItem('capitalk_theme');if(m===null){var r=localStorage.getItem('capitalk-storage');if(r){var p=JSON.parse(r);if(p&&p.state&&typeof p.state.themeMode==='number')m=String(p.state.themeMode);}}if(m==='1'){d.classList.add('dark');d.setAttribute('data-theme','dark');}else{d.classList.remove('dark');d.setAttribute('data-theme','light');}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={cn("h-full", "antialiased", poppins.variable, "font-sans")} suppressHydrationWarning>
-
-      <body className="min-h-full flex flex-col bg-[#f4f4f0] dark:bg-[#0e0e11] text-[#000000] dark:text-[#f4f4f6] selection:bg-[#ff90e8] selection:text-[#000000] transition-colors duration-200">
+    <html lang="en" className={cn("h-full", "antialiased", inter.variable, "font-sans")} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body className="min-h-full flex flex-col bg-[var(--surface-canvas)] text-[var(--text-ink)] selection:bg-[#8ed462] selection:text-[#2c2e2a] transition-colors duration-200">
         {children}
         <SpeedInsights />
         <Analytics />

@@ -5,15 +5,14 @@ import { useChatStore } from '../lib/store/useChatStore';
 import { CU_DEPARTMENTS, getAvatarForPseudonym } from '../lib/constants';
 import { analyzeContentModeration } from '../lib/utils/profanityFilter';
 import { FreedomPollOption } from '../lib/types';
-import { processUploadedImage } from '../lib/utils/imagePipeline';
 import { getOrCreatePersistentUUID } from '../lib/utils/uuid';
+import { countWords, validatePostTitle, validatePostBody, MAX_POST_TITLE_WORDS, MAX_POST_BODY_WORDS } from '../lib/utils/textLimits';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import {
   ArrowLeft,
   X,
   Plus,
   Trash2,
-  Image as ImageIcon,
   Film,
   Search,
   Check,
@@ -31,20 +30,7 @@ import {
 } from 'lucide-react';
 import { VinylDiskPlayer } from './VinylDiskPlayer';
 import { TRENDING_CAMPUS_TRACKS } from '../lib/musicPresets';
-
-const isColorDark = (hexColor?: string | null): boolean => {
-  if (!hexColor) return false;
-  const hex = hexColor.replace('#', '');
-  if (hex.length !== 6 && hex.length !== 3) return false;
-  const fullHex = hex.length === 3
-    ? hex.split('').map((c) => c + c).join('')
-    : hex;
-  const r = parseInt(fullHex.substring(0, 2), 16);
-  const g = parseInt(fullHex.substring(2, 4), 16);
-  const b = parseInt(fullHex.substring(4, 6), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance < 0.55;
-};
+import { isColorDark } from '../lib/utils';
 
 const FbCommentSvg = ({ className = 'w-4 h-4' }: { className?: string }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
@@ -98,10 +84,10 @@ const CAMPUS_GIF_COLLECTIONS: CampusGifCategory[] = [
 ];
 
 const POST_COLORS = [
-  { name: 'Gold', hex: '#ffc900' },
-  { name: 'Pink', hex: '#ff90e8' },
-  { name: 'Mint', hex: '#00e599' },
-  { name: 'Sky', hex: '#7dd3fc' },
+  { name: 'Sunshine', hex: '#f5e211' },
+  { name: 'Coral', hex: '#ff705d' },
+  { name: 'Grass', hex: '#8ed462' },
+  { name: 'Sky', hex: '#2ba0ff' },
   { name: 'Maroon', hex: '#701a31' },
   { name: 'Crimson', hex: '#c41e3a' },
 ];
@@ -111,6 +97,7 @@ import {
   verifyAdminSession,
   purgeLegacyAdminKeys,
 } from '../lib/auth/adminAuth';
+import { ModalShell } from './ModalShell';
 
 export const PostNotePage: React.FC = () => {
   const {
@@ -179,12 +166,17 @@ export const PostNotePage: React.FC = () => {
 
   const [alias, setAlias] = useState(currentUser ? currentUser.username : 'Anon Student');
   const [department, setDepartment] = useState<string>(currentUser ? currentUser.department : 'General');
+  const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
-  const [selectedColor, setSelectedColor] = useState('#ffc900');
+  const [selectedColor, setSelectedColor] = useState('#f5e211');
   const [moderationError, setModerationError] = useState<string | null>(null);
+  const [titleRequiredError, setTitleRequiredError] = useState<string | null>(null);
   const [messageRequiredError, setMessageRequiredError] = useState(false);
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [messageTouched, setMessageTouched] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isNoteSentSuccess, setIsNoteSentSuccess] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Poll Feature State
@@ -192,14 +184,12 @@ export const PostNotePage: React.FC = () => {
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
 
-  // Attached Media State
-  const [attachedMedia, setAttachedMedia] = useState<{ url: string; type: 'image' | 'gif'; name?: string } | null>(null);
-  const [isProcessingMedia, setIsProcessingMedia] = useState(false);
+  // Attached Media State (preset GIFs only; file uploads disabled)
+  const [attachedMedia, setAttachedMedia] = useState<{ url: string; type: 'gif'; name?: string } | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [showGifModal, setShowGifModal] = useState(false);
   const [gifCategory, setGifCategory] = useState('all');
   const [gifSearchTerm, setGifSearchTerm] = useState('');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Attached Song State
   const [attachedSong, setAttachedSong] = useState<any | null>(null);
@@ -355,66 +345,6 @@ export const PostNotePage: React.FC = () => {
     return () => clearInterval(interval);
   }, [isAdminUser]);
 
-  const handleMediaFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setMediaError(null);
-    setIsProcessingMedia(true);
-
-    try {
-      if (file.type === 'image/gif') {
-        if (file.size > 5 * 1024 * 1024) {
-          throw new Error('GIF exceeds 5MB limit.');
-        }
-        const formData = new FormData();
-        formData.append('file', file, file.name);
-
-        const uploadReq = await fetch('/api/freedom-wall/upload', {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (uploadReq.ok) {
-          const uploadJson = await uploadReq.json();
-          if (uploadJson.success && uploadJson.url) {
-            setAttachedMedia({ url: uploadJson.url, type: 'gif', name: file.name });
-            setIsProcessingMedia(false);
-            return;
-          }
-        }
-        throw new Error('Failed to upload GIF. Please try again.');
-      } else if (['image/jpeg', 'image/png', 'image/webp', 'image/jpg'].includes(file.type)) {
-        const processed = await processUploadedImage(file, 900, 240, 0.75);
-        const blobRes = await fetch(processed.fullDataUrl);
-        const blob = await blobRes.blob();
-        const formData = new FormData();
-        formData.append('file', blob, processed.fileName);
-
-        const uploadReq = await fetch('/api/freedom-wall/upload', {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (uploadReq.ok) {
-          const uploadJson = await uploadReq.json();
-          if (uploadJson.success && uploadJson.url) {
-            setAttachedMedia({ url: uploadJson.url, type: 'image', name: processed.fileName });
-            setIsProcessingMedia(false);
-            return;
-          }
-        }
-        throw new Error('Failed to upload image. Please check your connection.');
-      } else {
-        throw new Error('Please upload JPG, PNG, WEBP, or GIF.');
-      }
-    } catch (err: any) {
-      setMediaError(err?.message || 'Error processing image.');
-      setIsProcessingMedia(false);
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
   const handleSelectPresetGif = (gifUrl: string) => {
     setAttachedMedia({ url: gifUrl, type: 'gif' });
     setShowGifModal(false);
@@ -424,16 +354,24 @@ export const PostNotePage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setModerationError(null);
+    setTitleRequiredError(null);
     setMessageRequiredError(false);
 
-    if (!message.trim()) {
-      setMessageRequiredError(true);
-      messageInputRef.current?.focus();
+    const titleCheck = validatePostTitle(title);
+    if (!titleCheck.valid) {
+      setTitleTouched(true);
+      setTitleRequiredError(titleCheck.error || 'Title cannot exceed 20 words.');
+      setModerationError(titleCheck.error || 'Title cannot exceed 20 words.');
+      titleInputRef.current?.focus();
       return;
     }
 
-    if (message.length > 300) {
-      setModerationError('Message cannot exceed 300 characters.');
+    const bodyCheck = validatePostBody(message);
+    if (!bodyCheck.valid) {
+      setMessageTouched(true);
+      setMessageRequiredError(true);
+      setModerationError(bodyCheck.error || 'Message is invalid.');
+      messageInputRef.current?.focus();
       return;
     }
 
@@ -455,9 +393,19 @@ export const PostNotePage: React.FC = () => {
       }
     }
 
+    if (title.trim()) {
+      const titleMod = analyzeContentModeration(title);
+      if (titleMod.contains_profanity) {
+        setModerationError(`Title contains inappropriate language (${titleMod.matched_terms.join(', ')}).`);
+        titleInputRef.current?.focus();
+        return;
+      }
+    }
+
     const modResult = analyzeContentModeration(message);
     if (modResult.contains_profanity) {
       setModerationError(`Message contains inappropriate language (${modResult.matched_terms.join(', ')}).`);
+      messageInputRef.current?.focus();
       return;
     }
 
@@ -510,11 +458,12 @@ export const PostNotePage: React.FC = () => {
         department: authorDepartment,
         author_avatar: authorAvatar,
         author_bio: currentUser?.bio || '',
+        title: title.trim() || undefined,
         message: message.trim(),
         color: postAsAdmin ? '#701a31' : selectedColor,
         is_admin: postAsAdmin,
-        image_url: attachedMedia?.url,
-        image_type: attachedMedia?.type,
+        image_url: attachedMedia?.type === 'gif' ? attachedMedia.url : undefined,
+        image_type: attachedMedia?.type === 'gif' ? 'gif' : undefined,
         poll_question: finalPollQuestion,
         poll_options: pollOptionsList,
         song_title: attachedSong ? (attachedSong.name || attachedSong.title) : undefined,
@@ -563,46 +512,46 @@ export const PostNotePage: React.FC = () => {
     : (currentUser?.avatar_url || getAvatarForPseudonym(currentAuthorAlias));
 
   return (
-    <div className="min-h-screen bg-[#f4f4f0] dark:bg-[#0e0e11] text-black dark:text-[#f4f4f6] font-sans pb-16 transition-colors duration-200">
+    <div className="min-h-screen bg-[var(--surface-canvas)] text-[var(--text-ink)] font-sans pb-16 transition-colors duration-200">
       {/* ── Main Composer Container ──────────────────────────────────────── */}
       <main className="max-w-2xl mx-auto px-0 sm:px-4 py-0 sm:py-6">
         {/* Error Alert */}
         {moderationError && (
-          <div className="mx-3 sm:mx-0 my-3 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 font-bold text-xs flex items-center gap-2 animate-in fade-in duration-150">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <div className="mx-3 sm:mx-0 my-3 p-3.5 bg-[var(--color-danger-bg)] border border-[var(--color-danger-border)] rounded-[20px] text-[var(--color-danger-ink)] font-medium text-xs flex items-center gap-2 animate-in fade-in duration-150">
+            <AlertCircle className="w-4 h-4 text-[var(--color-danger-ink)] shrink-0" />
             <span className="flex-1">{moderationError}</span>
-            <button type="button" onClick={() => setModerationError(null)} className="p-0.5 hover:bg-rose-100 rounded">
+            <button type="button" onClick={() => setModerationError(null)} className="p-1 hover:bg-black/5 dark:hover:bg-white/10 rounded-full cursor-pointer">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Composer Card with Modern Hairline Styling */}
-        <div className="bg-white dark:bg-[#18181b] border-y sm:border border-[#d1d5dc] dark:border-zinc-800 sm:rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs">
+        {/* Composer Card with Hairline Styling */}
+        <div className="bg-[var(--surface-card)] border-y sm:border border-[var(--border-hairline)] sm:rounded-[50px] p-5 sm:p-7 space-y-5">
           {/* Author Badge Info */}
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-gray-100 dark:border-zinc-800">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)]">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={previewAvatar}
                 alt={currentAuthorAlias}
-                className="w-9 h-9 rounded-full border border-[#d1d5dc] dark:border-zinc-700 object-cover bg-amber-50 shrink-0"
+                className="w-9 h-9 rounded-full border border-[var(--border-hairline)] object-cover bg-[var(--surface-sandstone)] shrink-0"
               />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-xs sm:text-sm text-black dark:text-white truncate">
+                  <span className="font-medium text-xs sm:text-sm text-[var(--text-ink)] truncate">
                     {currentAuthorAlias}
                   </span>
-                  <span className="text-[10px] font-bold px-1.5 py-0.2 bg-[#fff1f3] dark:bg-[#271216] text-[#701a31] dark:text-rose-400 rounded-md border border-[#701a31]/20 dark:border-rose-900/40 shrink-0">
+                  <span className="text-[10px] font-medium px-2 py-0.5 bg-[#701a31]/10 dark:bg-[#701a31]/30 text-[#701a31] dark:text-[var(--accent-maroon-ink)] rounded-full border border-[#701a31]/25 shrink-0">
                     {currentAuthorDept.replace('College of ', '')}
                   </span>
                 </div>
-                <p className="text-[11px] text-gray-400 dark:text-zinc-500 font-medium">Posting to Campus Wall</p>
+                <p className="text-[11px] text-[var(--text-muted)] font-normal">Posting to Campus Wall</p>
               </div>
             </div>
 
             {/* Admin Switcher */}
             {isAdminUser && (
-              <label className="flex items-center gap-1.5 cursor-pointer text-xs font-bold text-[#701a31] dark:text-rose-400">
+              <label className="flex items-center gap-1.5 cursor-pointer text-xs font-medium text-[#701a31] dark:text-[var(--accent-maroon-ink)]">
                 <input
                   type="checkbox"
                   checked={postAsAdmin}
@@ -617,36 +566,72 @@ export const PostNotePage: React.FC = () => {
             )}
           </div>
 
-          {/* Text Area */}
-          <div className="space-y-1">
-            <div className={`transition-all rounded-xl ${
+          {/* Optional Title (Max 20 words) */}
+          <div className="space-y-1.5">
+            <label htmlFor="post-note-title" className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between px-1">
+              <span>Title <span className="text-[var(--text-muted)] font-normal">(Optional)</span></span>
+              <span className={`text-[11px] font-medium ${countWords(title) > MAX_POST_TITLE_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
+                {countWords(title)}/{MAX_POST_TITLE_WORDS} words
+              </span>
+            </label>
+            <input
+              id="post-note-title"
+              ref={titleInputRef}
+              type="text"
+              value={title}
+              onBlur={() => setTitleTouched(true)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (titleRequiredError) setTitleRequiredError(null);
+              }}
+              aria-invalid={Boolean(titleRequiredError || (titleTouched && !validatePostTitle(title).valid))}
+              aria-describedby={titleRequiredError || (titleTouched && validatePostTitle(title).error) ? 'post-note-title-error' : undefined}
+              placeholder="Give your note a catchy headline (max 20 words)..."
+              className="w-full ui-input px-3.5 py-2.5 text-sm sm:text-base font-medium rounded-[20px]"
+            />
+            {(titleRequiredError || (titleTouched && validatePostTitle(title).error)) && (
+              <p id="post-note-title-error" className="text-xs font-medium text-[var(--color-danger-ink)] px-1">
+                {titleRequiredError || validatePostTitle(title).error}
+              </p>
+            )}
+          </div>
+
+          {/* Text Area (Max 1000 words) */}
+          <div className="space-y-1.5">
+            <label htmlFor="post-note-message" className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between px-1">
+              <span>Note Message <span className="text-[var(--color-danger-ink)]">*</span></span>
+              <span className={`text-[11px] font-medium ${countWords(message) > MAX_POST_BODY_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
+                {countWords(message)}/{MAX_POST_BODY_WORDS} words
+              </span>
+            </label>
+            <div className={`transition-colors rounded-[20px] ${
               messageRequiredError
-                ? 'border-2 border-red-500 ring-2 ring-red-500/20 bg-red-50/40 dark:bg-red-950/20 p-2.5'
+                ? 'border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] p-3'
                 : 'p-1'
             }`}>
               <textarea
+                id="post-note-message"
                 ref={messageInputRef}
-                rows={4}
+                rows={6}
                 value={message}
+                onBlur={() => setMessageTouched(true)}
                 onChange={(e) => {
                   setMessage(e.target.value);
                   if (messageRequiredError) setMessageRequiredError(false);
                 }}
-                maxLength={300}
-                placeholder={messageRequiredError ? "Please enter your message before publishing..." : "What's on your mind? Share confession, midterm notes, or campus vibe..."}
-                className="w-full text-sm sm:text-base text-black dark:text-white placeholder-gray-400 dark:placeholder-zinc-500 bg-transparent border-0 focus:ring-0 focus:outline-none resize-none leading-relaxed"
+                aria-invalid={Boolean(messageRequiredError || (messageTouched && !validatePostBody(message).valid))}
+                aria-describedby={(messageRequiredError || (messageTouched && validatePostBody(message).error)) ? 'post-note-message-error' : undefined}
+                placeholder={messageRequiredError ? "Please enter your message before publishing..." : "What's on your mind? Share confessions, stories, or midterm notes (up to 1000 words)..."}
+                className="w-full text-sm sm:text-base text-[var(--text-ink)] placeholder-[var(--text-muted)] bg-transparent border-0 focus:ring-0 focus:outline-none resize-y leading-relaxed"
                 autoFocus
               />
             </div>
-            {messageRequiredError && (
-              <p className="text-xs font-bold text-red-600 dark:text-red-400 px-1 flex items-center gap-1.5 animate-in fade-in duration-150">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
-                Please write your note before publishing.
+            {(messageRequiredError || (messageTouched && validatePostBody(message).error)) && (
+              <p id="post-note-message-error" className="text-xs font-medium text-[var(--color-danger-ink)] px-1 flex items-center gap-1.5 animate-in fade-in duration-150">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-danger-ink)] inline-block" />
+                {validatePostBody(message).error || 'Please write your note before publishing.'}
               </p>
             )}
-            <div className="flex justify-end text-[11px] font-medium text-gray-400 dark:text-zinc-500">
-              <span>{message.length}/300</span>
-            </div>
           </div>
 
           {/* Attached Song Vinyl Disk Player */}
@@ -669,7 +654,7 @@ export const PostNotePage: React.FC = () => {
 
           {/* Attached Media Preview */}
           {attachedMedia && (
-            <div className="relative rounded-xl overflow-hidden border border-[#d1d5dc] dark:border-zinc-700 bg-gray-50 dark:bg-zinc-900 max-w-md">
+            <div className="relative rounded-[20px] overflow-hidden border border-[var(--border-hairline)] bg-[var(--surface-sandstone)] max-w-md">
               <img
                 src={attachedMedia.url}
                 alt="Media Preview"
@@ -678,7 +663,7 @@ export const PostNotePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setAttachedMedia(null)}
-                className="absolute top-2 right-2 p-1.5 bg-black/70 hover:bg-black text-white rounded-full transition-colors cursor-pointer shadow-md"
+                className="absolute top-2.5 right-2.5 p-1.5 bg-[#2c2e2a] hover:bg-black text-white rounded-full transition-colors cursor-pointer"
                 title="Remove media"
               >
                 <X className="w-4 h-4" />
@@ -688,10 +673,10 @@ export const PostNotePage: React.FC = () => {
 
           {/* Campus Poll Creator Form */}
           {showPollForm && (
-            <div className="p-3 sm:p-4 bg-[#fbfbfa] dark:bg-zinc-900 border border-[#d1d5dc] dark:border-zinc-700 rounded-xl space-y-3 animate-in fade-in duration-150">
+            <div className="p-4 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] space-y-3 animate-in fade-in duration-150">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-black dark:text-white flex items-center gap-1.5">
-                  <BarChart2 className="w-4 h-4 text-[#701a31] dark:text-rose-400" />
+                <span className="text-xs font-medium text-[var(--text-ink)] flex items-center gap-1.5">
+                  <BarChart2 className="w-4 h-4 text-[#701a31] dark:text-[var(--accent-maroon-ink)]" />
                   <span>Campus Poll</span>
                 </span>
                 <button
@@ -701,7 +686,7 @@ export const PostNotePage: React.FC = () => {
                     setPollQuestion('');
                     setPollOptions(['', '']);
                   }}
-                  className="text-xs text-gray-400 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 font-bold cursor-pointer"
+                  className="text-xs text-[var(--text-muted)] hover:text-[var(--color-danger-ink)] font-medium cursor-pointer"
                 >
                   Remove
                 </button>
@@ -713,7 +698,7 @@ export const PostNotePage: React.FC = () => {
                 onChange={(e) => setPollQuestion(e.target.value)}
                 placeholder="Poll question / topic (optional)"
                 maxLength={100}
-                className="w-full px-3 py-2 text-xs sm:text-sm bg-white dark:bg-zinc-800 border border-[#d1d5dc] dark:border-zinc-700 rounded-lg font-medium text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white transition-colors"
+                className="w-full ui-input px-3 py-2 text-xs sm:text-sm rounded-[20px] font-medium"
               />
 
               <div className="space-y-2">
@@ -725,13 +710,13 @@ export const PostNotePage: React.FC = () => {
                       onChange={(e) => handlePollOptionChange(idx, e.target.value)}
                       placeholder={`Option ${idx + 1}`}
                       maxLength={60}
-                      className="flex-1 px-3 py-1.5 text-xs sm:text-sm bg-white dark:bg-zinc-800 border border-[#d1d5dc] dark:border-zinc-700 rounded-lg font-medium text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white transition-colors"
+                      className="flex-1 ui-input px-3 py-1.5 text-xs sm:text-sm rounded-[20px] font-medium"
                     />
                     {pollOptions.length > 2 && (
                       <button
                         type="button"
                         onClick={() => handleRemovePollOption(idx)}
-                        className="p-1.5 text-gray-400 hover:text-rose-600 rounded cursor-pointer"
+                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--color-danger-ink)] rounded-full cursor-pointer"
                         title="Delete option"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -745,7 +730,7 @@ export const PostNotePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleAddPollOption}
-                  className="text-xs font-bold text-[#701a31] dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer pt-1"
+                  className="text-xs font-medium text-[#701a31] dark:text-[var(--accent-maroon-ink)] hover:underline flex items-center gap-1 cursor-pointer pt-1"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Option ({pollOptions.length}/4)</span>
@@ -755,27 +740,27 @@ export const PostNotePage: React.FC = () => {
           )}
 
           {/* Color & Toolbar Actions + Bottom Buttons */}
-          <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
             {/* Color Palette & Media Actions */}
             <div className="flex items-center gap-2 flex-wrap">
               {!postAsAdmin && (
                 <div className="flex items-center gap-1.5 mr-1">
-                  <span className="text-[11px] font-bold text-gray-400 dark:text-zinc-400">Color:</span>
+                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Color:</span>
                   {POST_COLORS.map((c) => (
                     <button
                       key={c.hex}
                       type="button"
                       onClick={() => setSelectedColor(c.hex)}
                       style={{ backgroundColor: c.hex }}
-                      className={`w-6 h-6 rounded-full border border-black/10 transition-all flex items-center justify-center cursor-pointer ${
+                      className={`w-6 h-6 rounded-full border border-[var(--border-hairline)] transition-transform flex items-center justify-center cursor-pointer ${
                         selectedColor === c.hex
-                          ? 'ring-2 ring-black dark:ring-white scale-110 shadow-xs'
-                          : 'opacity-70 hover:opacity-100'
+                          ? 'ring-2 ring-[var(--text-ink)] scale-110'
+                          : 'opacity-75 hover:opacity-100'
                       }`}
                       title={c.name}
                     >
                       {selectedColor === c.hex && (
-                        <Check className={`w-3 h-3 ${c.hex === '#701a31' || c.hex === '#c41e3a' ? 'text-white' : 'text-black'}`} />
+                        <Check className={`w-3 h-3 ${c.hex === '#701a31' || c.hex === '#c41e3a' ? 'text-white' : 'text-[#2c2e2a]'}`} />
                       )}
                     </button>
                   ))}
@@ -784,32 +769,10 @@ export const PostNotePage: React.FC = () => {
 
               {/* Media & Poll Action Buttons */}
               <div className="flex items-center gap-1">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  className="hidden"
-                  onChange={handleMediaFileChange}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isProcessingMedia}
-                  className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
-                  title="Attach Image"
-                >
-                  {isProcessingMedia ? (
-                    <RefreshCw className="w-4 h-4 animate-spin text-black dark:text-white" />
-                  ) : (
-                    <ImageIcon className="w-4 h-4" />
-                  )}
-                </button>
-
                 <button
                   type="button"
                   onClick={() => setShowGifModal(true)}
-                  className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
+                  className="p-2 rounded-full hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)] transition-colors cursor-pointer"
                   title="Attach GIF"
                 >
                   <Film className="w-4 h-4" />
@@ -818,10 +781,10 @@ export const PostNotePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowSongModal(true)}
-                  className={`p-2 rounded-full transition-all cursor-pointer relative ${
+                  className={`p-2 rounded-full transition-colors cursor-pointer relative ${
                     attachedSong
-                      ? 'bg-amber-400 text-black shadow-xs'
-                      : 'hover:bg-gray-100 dark:hover:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:text-black dark:hover:text-white'
+                      ? 'bg-[#f5e211] text-[#2c2e2a]'
+                      : 'hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)]'
                   }`}
                   title={attachedSong ? 'Change Attached Song' : 'Attach Song'}
                 >
@@ -833,8 +796,8 @@ export const PostNotePage: React.FC = () => {
                   onClick={() => setShowPollForm(!showPollForm)}
                   className={`p-2 rounded-full transition-colors cursor-pointer ${
                     showPollForm
-                      ? 'bg-black dark:bg-white text-white dark:text-black'
-                      : 'hover:bg-gray-100 dark:hover:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:text-black dark:hover:text-white'
+                      ? 'bg-[#8ed462] text-[#2c2e2a]'
+                      : 'hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)]'
                   }`}
                   title={showPollForm ? 'Remove Poll' : 'Add Poll'}
                 >
@@ -848,7 +811,7 @@ export const PostNotePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => goBack()}
-                className="px-3.5 py-1.5 text-xs font-bold text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
+                className="btn-pill-ghost px-4 py-2 text-xs cursor-pointer"
               >
                 Cancel
               </button>
@@ -856,8 +819,8 @@ export const PostNotePage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={isSubmitting || (!postAsAdmin && (cooldownRemaining > 0 || dailyPostCount >= DAILY_MAX_POSTS)) || !message.trim()}
-                className="px-5 py-2 bg-black dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-30 disabled:hover:bg-black dark:disabled:hover:bg-white text-white dark:text-black font-black text-xs sm:text-sm transition-all cursor-pointer shadow-xs active:scale-95 flex items-center gap-1.5"
+                disabled={isSubmitting || (!postAsAdmin && (cooldownRemaining > 0 || dailyPostCount >= DAILY_MAX_POSTS))}
+                className="btn-pill-grass px-6 py-2 text-xs sm:text-sm disabled:opacity-35 disabled:pointer-events-none cursor-pointer flex items-center gap-1.5"
               >
                 {isSubmitting ? (
                   <>
@@ -877,7 +840,7 @@ export const PostNotePage: React.FC = () => {
         {/* ── Live Note Preview Card ────────────────────────────────────────── */}
         <div className="space-y-2 mt-5 px-3 sm:px-0">
           <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wider flex items-center gap-1.5">
               <span>Preview</span>
             </span>
           </div>
@@ -890,14 +853,14 @@ export const PostNotePage: React.FC = () => {
             return (
               <article
                 style={{ backgroundColor: cardBgColor }}
-                className={`sm:rounded-xl shadow-xs border-y sm:border overflow-visible relative transition-all duration-200 ${
+                className={`rounded-[20px] border overflow-visible relative transition-colors duration-200 ${
                   isDark
-                    ? 'border-black/20 text-white shadow-md'
-                    : 'border-[#e4e6eb] text-[#050505]'
+                    ? 'border-white/20 text-white'
+                    : 'border-[var(--border-hairline)] text-[#2c2e2a]'
                 }`}
               >
                 {/* Post Header */}
-                <div className="p-3.5 pb-2.5 flex items-center justify-between">
+                <div className="p-4 pb-2.5 flex items-center justify-between">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {/* Profile Avatar */}
                     <div className="relative shrink-0">
@@ -905,12 +868,12 @@ export const PostNotePage: React.FC = () => {
                         src={previewAvatar}
                         alt={currentAuthorAlias}
                         className={`w-10 h-10 rounded-full border object-cover ${
-                          isDark ? 'border-white/40 bg-white/10' : 'border-[#e4e6eb] bg-[#f0f2f5]'
+                          isDark ? 'border-white/40 bg-white/10' : 'border-black/15 bg-black/5'
                         }`}
                       />
                       {postAsAdmin && (
                         <div
-                          className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#1877f2] border-2 border-white flex items-center justify-center text-[9px] text-white font-bold"
+                          className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#2ba0ff] border border-[#fffdf6] flex items-center justify-center text-[9px] text-[#2c2e2a] font-medium"
                           title="Official Admin"
                         >
                           ✓
@@ -921,8 +884,8 @@ export const PostNotePage: React.FC = () => {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
-                          className={`font-bold text-[14.5px] truncate max-w-[170px] sm:max-w-[240px] text-left leading-tight ${
-                            isDark ? 'text-white' : 'text-[#050505]'
+                          className={`font-medium text-[14.5px] truncate max-w-[170px] sm:max-w-[240px] text-left leading-tight ${
+                            isDark ? 'text-white' : 'text-[#2c2e2a]'
                           }`}
                         >
                           {currentAuthorAlias}
@@ -931,7 +894,7 @@ export const PostNotePage: React.FC = () => {
                         {/* Status Pills */}
                         {postAsAdmin ? (
                           <span
-                            className={`px-2 py-0.5 text-[10px] font-bold rounded-full uppercase tracking-wider shrink-0 border ${
+                            className={`px-2 py-0.5 text-[10px] font-medium rounded-full uppercase tracking-wider shrink-0 border ${
                               isDark ? 'bg-white/20 text-white border-white/30' : 'bg-[#701a31]/10 text-[#701a31] border-[#701a31]/30'
                             }`}
                           >
@@ -939,8 +902,8 @@ export const PostNotePage: React.FC = () => {
                           </span>
                         ) : (
                           <span
-                            className={`px-2 py-0.5 text-[10px] font-bold rounded-full uppercase tracking-wider shrink-0 border ${
-                              isDark ? 'bg-white/20 text-white border-white/30' : 'bg-black/5 text-[#050505] border-black/10'
+                            className={`px-2 py-0.5 text-[10px] font-medium rounded-full uppercase tracking-wider shrink-0 border ${
+                              isDark ? 'bg-white/20 text-white border-white/30' : 'bg-black/5 text-[#2c2e2a] border-black/15'
                             }`}
                           >
                             You
@@ -950,7 +913,7 @@ export const PostNotePage: React.FC = () => {
 
                       <div
                         className={`flex items-center gap-1 text-[12px] leading-tight mt-0.5 ${
-                          isDark ? 'text-white/80' : 'text-[#65676b]'
+                          isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'
                         }`}
                       >
                         {!postAsAdmin && currentAuthorDept && (
@@ -963,7 +926,7 @@ export const PostNotePage: React.FC = () => {
                         )}
                         <span>Just now</span>
                         <span>·</span>
-                        <Globe className={`w-3 h-3 shrink-0 ${isDark ? 'text-white/80' : 'text-[#65676b]'}`} />
+                        <Globe className={`w-3 h-3 shrink-0 ${isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'}`} />
                       </div>
                     </div>
                   </div>
@@ -974,7 +937,7 @@ export const PostNotePage: React.FC = () => {
                       type="button"
                       disabled
                       className={`p-1.5 rounded-full ${
-                        isDark ? 'text-white/80' : 'text-[#65676b]'
+                        isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'
                       }`}
                     >
                       <MoreHorizontal className="w-4 h-4" />
@@ -984,8 +947,8 @@ export const PostNotePage: React.FC = () => {
 
                 {/* Post Message Body */}
                 <div
-                  className={`px-3.5 sm:px-4 pb-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                    isDark ? 'text-white' : 'text-[#050505]'
+                  className={`px-4 pb-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                    isDark ? 'text-white' : 'text-[#2c2e2a]'
                   }`}
                 >
                   {message.trim() || (
@@ -1011,8 +974,8 @@ export const PostNotePage: React.FC = () => {
                 {/* Attached Image / Animated GIF Media */}
                 {attachedMedia && (
                   <div
-                    className={`relative w-full bg-[#1c1e21] overflow-hidden select-none border-y ${
-                      isDark ? 'border-white/20' : 'border-[#e4e6eb]'
+                    className={`relative w-full bg-[#171815] overflow-hidden select-none border-y ${
+                      isDark ? 'border-white/20' : 'border-black/10'
                     }`}
                   >
                     <img
@@ -1021,7 +984,7 @@ export const PostNotePage: React.FC = () => {
                       className="w-full h-auto object-contain max-h-[540px] mx-auto block"
                     />
                     {attachedMedia.type === 'gif' && (
-                      <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/80 text-white text-[10px] font-bold rounded-md uppercase tracking-wider pointer-events-none backdrop-blur-xs">
+                      <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-[#2c2e2a]/90 text-white text-[10px] font-medium rounded-full uppercase tracking-wider pointer-events-none">
                         GIF
                       </span>
                     )}
@@ -1031,24 +994,24 @@ export const PostNotePage: React.FC = () => {
                 {/* Campus Poll Preview */}
                 {showPollForm && (
                   <div
-                    className={`mx-3.5 sm:mx-4 my-2.5 p-3 rounded-xl border ${
+                    className={`mx-4 my-2.5 p-3 rounded-[20px] border ${
                       isDark
                         ? 'bg-white/10 border-white/20 text-white'
-                        : 'bg-[#f0f2f5]/60 border-[#e4e6eb] text-[#050505]'
+                        : 'bg-[#fffdf6]/75 border-black/10 text-[#2c2e2a]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span
-                        className={`text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 truncate ${
-                          isDark ? 'text-white/90' : 'text-[#65676b]'
+                        className={`text-[11px] font-medium uppercase tracking-wider flex items-center gap-1.5 truncate ${
+                          isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'
                         }`}
                       >
-                        <BarChart2 className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#1877f2]'}`} />
+                        <BarChart2 className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#2ba0ff]'}`} />
                         <span className="truncate">{pollQuestion.trim() || 'Campus Poll'}</span>
                       </span>
                       <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 border ${
-                          isDark ? 'bg-white/20 text-white border-white/30' : 'bg-white text-[#65676b] border-[#e4e6eb]'
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 border ${
+                          isDark ? 'bg-white/20 text-white border-white/30' : 'bg-white text-[#2c2e2a]/75 border-black/10'
                         }`}
                       >
                         Tap option to vote
@@ -1059,17 +1022,17 @@ export const PostNotePage: React.FC = () => {
                       {pollOptions.map((opt, idx) => (
                         <div
                           key={idx}
-                          className={`w-full text-left p-2 rounded-lg border text-xs font-semibold truncate ${
+                          className={`w-full text-left p-2.5 rounded-full border text-xs font-medium truncate ${
                             isDark
                               ? 'bg-white/15 border-white/20 text-white'
-                              : 'bg-white border-[#e4e6eb] text-[#050505]'
+                              : 'bg-white border-black/10 text-[#2c2e2a]'
                           }`}
                         >
                           {opt.trim() || `Option ${idx + 1}`}
                         </div>
                       ))}
                     </div>
-                    <p className={`text-[10px] text-center mt-1.5 italic ${isDark ? 'text-white/80' : 'text-[#65676b]'}`}>
+                    <p className={`text-[10px] text-center mt-1.5 italic ${isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'}`}>
                       Vote to reveal results
                     </p>
                   </div>
@@ -1077,30 +1040,30 @@ export const PostNotePage: React.FC = () => {
 
                 {/* Post Metrics Bar */}
                 <div
-                  className={`px-3.5 py-2 flex items-center justify-between text-[13px] border-t ${
-                    isDark ? 'border-white/15 text-white/80' : 'border-black/10 text-[#65676b]'
+                  className={`px-4 py-2 flex items-center justify-between text-[13px] border-t ${
+                    isDark ? 'border-white/15 text-white/80' : 'border-black/10 text-[#2c2e2a]/70'
                   }`}
                 >
                   <div className="flex items-center gap-1.5">
-                    <span className={`font-medium text-[13px] ${isDark ? 'text-white/90' : 'text-[#65676b]'}`}>
+                    <span className={`font-medium text-[13px] ${isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'}`}>
                       Be the first to react
                     </span>
                   </div>
 
-                  <span className={`font-medium text-[13px] ${isDark ? 'text-white/90' : 'text-[#65676b]'}`}>
+                  <span className={`font-medium text-[13px] ${isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'}`}>
                     0 comments
                   </span>
                 </div>
 
                 {/* Action Buttons Bar */}
                 <div
-                  className={`px-2 py-1 flex items-center justify-between border-t ${
+                  className={`px-2 py-1.5 flex items-center justify-between border-t ${
                     isDark ? 'border-white/15' : 'border-black/10'
                   }`}
                 >
                   <div
-                    className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 text-[13.5px] font-bold ${
-                      isDark ? 'text-white/80' : 'text-[#65676b]'
+                    className={`flex-1 py-1.5 rounded-full flex items-center justify-center gap-1.5 text-[13.5px] font-medium ${
+                      isDark ? 'text-white/80' : 'text-[#2c2e2a]/80'
                     }`}
                   >
                     <Heart className="w-4 h-4" />
@@ -1108,8 +1071,8 @@ export const PostNotePage: React.FC = () => {
                   </div>
 
                   <div
-                    className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 text-[13.5px] font-bold ${
-                      isDark ? 'text-white/80' : 'text-[#65676b]'
+                    className={`flex-1 py-1.5 rounded-full flex items-center justify-center gap-1.5 text-[13.5px] font-medium ${
+                      isDark ? 'text-white/80' : 'text-[#2c2e2a]/80'
                     }`}
                   >
                     <FbCommentSvg className="w-4 h-4" />
@@ -1123,235 +1086,241 @@ export const PostNotePage: React.FC = () => {
       </main>
 
       {/* Song Selection Modal */}
-      {showSongModal && (
-        <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-2xs flex items-center justify-center p-3 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#18181b] border border-[#d1d5dc] dark:border-zinc-800 p-4 rounded-2xl max-w-md w-full text-left shadow-2xl relative max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-zinc-800 shrink-0">
-              <div className="flex items-center gap-1.5 font-bold text-sm text-black dark:text-white">
-                <span>Select Soundtrack</span>
-              </div>
+      <ModalShell
+        isOpen={showSongModal}
+        onClose={() => setShowSongModal(false)}
+        ariaLabel="Select Soundtrack"
+        variant="center"
+        className="p-5 sm:p-6 max-w-md w-full text-left max-h-[85vh] flex flex-col overflow-hidden"
+      >
+        {/* Modal Header */}
+        <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)] shrink-0">
+          <div className="flex items-center gap-1.5 font-medium text-sm text-[var(--text-ink)]">
+            <span>Select Soundtrack</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowSongModal(false)}
+            className="p-1.5 hover:bg-[var(--surface-sandstone)] rounded-full text-[var(--text-muted)] hover:text-[var(--text-ink)] cursor-pointer transition-colors"
+            aria-label="Close soundtrack selector"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Search Input Bar */}
+        <div className="pt-3 pb-2 shrink-0">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={songSearchTerm}
+              onChange={(e) => setSongSearchTerm(e.target.value)}
+              placeholder="Search track title or artist..."
+              className="w-full ui-input pl-9 pr-8 py-2 text-xs rounded-full font-medium"
+              autoFocus
+            />
+            {songSearchTerm && (
               <button
                 type="button"
-                onClick={() => setShowSongModal(false)}
-                className="p-1 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-full text-gray-600 dark:text-zinc-400 hover:text-black dark:hover:text-white cursor-pointer"
+                onClick={() => setSongSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-ink)] p-0.5 rounded-full cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
-            </div>
-
-            {/* Search Input Bar */}
-            <div className="pt-2 pb-2 shrink-0">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={songSearchTerm}
-                  onChange={(e) => setSongSearchTerm(e.target.value)}
-                  placeholder="Search track title or artist..."
-                  className="w-full pl-8 pr-8 py-2 text-xs border border-[#d1d5dc] dark:border-zinc-700 rounded-xl bg-[#f4f4f0] dark:bg-zinc-800 text-black dark:text-white font-medium focus:outline-none focus:border-black dark:focus:border-white"
-                  autoFocus
-                />
-                {songSearchTerm && (
-                  <button
-                    type="button"
-                    onClick={() => setSongSearchTerm('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black dark:hover:text-white p-0.5 rounded-full cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Track Results List */}
-            <div className="flex-1 overflow-y-auto space-y-1.5 min-h-[240px] custom-scrollbar">
-              {isSearchingSong ? (
-                <div className="flex flex-col items-center justify-center py-10 gap-2 text-gray-400 dark:text-zinc-500">
-                  <p className="text-xs font-medium">Searching...</p>
-                </div>
-              ) : songSearchResults.length > 0 ? (
-                <div className="space-y-1">
-                  {songSearchResults.map((track: any, idx: number) => {
-                    const trackTitle = track.name || track.title;
-                    const trackArtist = track.artist || 'Unknown Artist';
-                    const trackCover = track.image_url || track.image?.[1]?.['#text'] || '/avatars/coin-left.jpg';
-
-                    return (
-                      <div
-                        key={`${track.id || trackTitle}-${idx}`}
-                        onClick={() => handleSelectSong(track)}
-                        className="p-2 rounded-xl hover:bg-[#f4f4f0] dark:hover:bg-zinc-800/80 border border-transparent hover:border-gray-200 dark:hover:border-zinc-700 transition-all flex items-center justify-between gap-2.5 group cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <img
-                            src={trackCover}
-                            alt={trackTitle}
-                            referrerPolicy="no-referrer"
-                            className="w-10 h-10 rounded-lg object-cover bg-neutral-200 border border-black/10 shrink-0"
-                            onError={(e) => {
-                              (e.target as HTMLElement).setAttribute('src', '/avatars/coin-left.jpg');
-                            }}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-extrabold text-black dark:text-white truncate">
-                              {trackTitle}
-                            </p>
-                            <p className="text-[11px] font-medium text-gray-500 dark:text-zinc-400 truncate">
-                              {trackArtist}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="px-3 py-1 rounded-lg bg-amber-400 text-black font-black text-[11px] group-hover:scale-105 active:scale-95 transition-all shrink-0 flex items-center gap-1 shadow-2xs">
-                          <Plus className="w-3 h-3" />
-                          <span>Attach</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : songSearchTerm.trim() ? (
-                <div className="py-10 text-center text-xs text-gray-500 dark:text-zinc-400 font-medium">
-                  No songs found for &quot;{songSearchTerm}&quot;
-                </div>
-              ) : (
-                <div className="space-y-3 py-1">
-                  <div className="space-y-1">
-                    {TRENDING_CAMPUS_TRACKS.map((track) => (
-                      <div
-                        key={track.id}
-                        onClick={() => handleSelectSong(track)}
-                        className="p-2 rounded-xl hover:bg-[#f4f4f0] dark:hover:bg-zinc-800/80 border border-transparent hover:border-amber-300/60 dark:hover:border-amber-400/20 transition-all flex items-center justify-between gap-2.5 group cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <img
-                            src={track.image_url}
-                            alt={track.title}
-                            referrerPolicy="no-referrer"
-                            className="w-10 h-10 rounded-lg object-cover bg-neutral-200 border border-black/10 shrink-0"
-                            onError={(e) => {
-                              (e.target as HTMLElement).setAttribute('src', '/avatars/coin-left.jpg');
-                            }}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-extrabold text-black dark:text-white truncate">
-                              {track.title}
-                            </p>
-                            <p className="text-[11px] font-medium text-gray-500 dark:text-zinc-400 truncate">
-                              {track.artist}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="px-3 py-1 rounded-lg bg-amber-400 text-black font-black text-[11px] group-hover:scale-105 active:scale-95 transition-all shrink-0 flex items-center gap-1 shadow-2xs">
-                          <span>Attach</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </div>
-      )}
 
-      {/* GIFs Modal */}
-      {showGifModal && (
-        <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-2xs flex items-center justify-center p-3 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#18181b] border border-[#d1d5dc] dark:border-zinc-800 p-4 rounded-2xl max-w-md w-full text-left shadow-2xl relative max-h-[80vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-zinc-800 shrink-0">
-              <span className="text-sm font-bold text-black dark:text-white">Select a GIF</span>
-              <button
-                type="button"
-                onClick={() => setShowGifModal(false)}
-                className="p-1 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-full text-gray-600 dark:text-zinc-400 hover:text-black dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+        {/* Track Results List */}
+        <div className="flex-1 overflow-y-auto space-y-1.5 min-h-[240px] custom-scrollbar">
+          {isSearchingSong ? (
+            <div className="flex flex-col items-center justify-center py-10 gap-2 text-[var(--text-muted)]">
+              <p className="text-xs font-medium">Searching...</p>
             </div>
-
-            <div className="pt-2 pb-2 shrink-0">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={gifSearchTerm}
-                  onChange={(e) => setGifSearchTerm(e.target.value)}
-                  placeholder="Search GIFs..."
-                  className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-[#d1d5dc] dark:border-zinc-700 rounded-lg bg-[#f4f4f0] dark:bg-zinc-800 text-black dark:text-white font-medium focus:outline-none focus:border-black dark:focus:border-white"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 overflow-x-auto pb-2 shrink-0 scrollbar-none">
-              {CAMPUS_GIF_COLLECTIONS.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setGifCategory(cat.id)}
-                  className={`px-2.5 py-1 text-xs font-bold rounded-lg border whitespace-nowrap cursor-pointer transition-colors ${
-                    gifCategory === cat.id
-                      ? 'bg-black dark:bg-white text-white dark:text-black border-black dark:border-white'
-                      : 'bg-white dark:bg-zinc-800 hover:bg-gray-100 dark:hover:bg-zinc-700 text-black dark:text-white border-[#d1d5dc] dark:border-zinc-700'
-                  }`}
-                >
-                  {cat.name}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 overflow-y-auto space-y-2 min-h-[180px]">
-              {(() => {
-                const allGifs: CampusGifItem[] = CAMPUS_GIF_COLLECTIONS.flatMap((c) => (c.gifs ? c.gifs : []));
-                const activeCategoryGifs: CampusGifItem[] = gifCategory === 'all'
-                  ? allGifs
-                  : (CAMPUS_GIF_COLLECTIONS.find((c) => c.id === gifCategory)?.gifs || []);
-
-                const filteredGifs: CampusGifItem[] = gifSearchTerm.trim()
-                  ? allGifs.filter((g) => g.title.toLowerCase().includes(gifSearchTerm.toLowerCase()))
-                  : activeCategoryGifs;
-
-                if (filteredGifs.length === 0) {
-                  return (
-                    <div className="py-8 text-center text-xs text-gray-500 dark:text-zinc-400 font-medium">
-                      No GIFs found
-                    </div>
-                  );
-                }
+          ) : songSearchResults.length > 0 ? (
+            <div className="space-y-1">
+              {songSearchResults.map((track: any, idx: number) => {
+                const trackTitle = track.name || track.title;
+                const trackArtist = track.artist || 'Unknown Artist';
+                const trackCover = track.image_url || track.image?.[1]?.['#text'] || '/avatars/coin-left.jpg';
 
                 return (
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    {filteredGifs.map((gif: CampusGifItem, idx: number) => (
-                      <button
-                        key={`${gif.url}-${idx}`}
-                        type="button"
-                        onClick={() => handleSelectPresetGif(gif.url)}
-                        className="relative rounded-xl border border-[#d1d5dc] dark:border-zinc-700 overflow-hidden bg-black/5 dark:bg-zinc-900 hover:border-black dark:hover:border-white transition-all text-left cursor-pointer"
-                      >
-                        <img
-                          src={gif.url}
-                          alt={gif.title}
-                          className="w-full h-28 object-cover"
-                          loading="lazy"
-                        />
-                        <div className="p-1 bg-white dark:bg-zinc-800 border-t border-[#d1d5dc] dark:border-zinc-700 text-[10px] font-bold text-black dark:text-white truncate">
-                          {gif.title}
-                        </div>
-                      </button>
-                    ))}
+                  <div
+                    key={`${track.id || trackTitle}-${idx}`}
+                    onClick={() => handleSelectSong(track)}
+                    className="p-2 rounded-[20px] hover:bg-[var(--surface-sandstone)] border border-transparent hover:border-[var(--border-hairline)] transition-colors flex items-center justify-between gap-2.5 group cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <img
+                        src={trackCover}
+                        alt={trackTitle}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-[10px] object-cover bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] shrink-0"
+                        onError={(e) => {
+                          (e.target as HTMLElement).setAttribute('src', '/avatars/coin-left.jpg');
+                        }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-[var(--text-ink)] truncate">
+                          {trackTitle}
+                        </p>
+                        <p className="text-[11px] font-normal text-[var(--text-muted)] truncate">
+                          {trackArtist}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-1 rounded-full bg-[#8ed462] text-[#2c2e2a] font-medium text-[11px] shrink-0 flex items-center gap-1">
+                      <Plus className="w-3 h-3" />
+                      <span>Attach</span>
+                    </div>
                   </div>
                 );
-              })()}
+              })}
             </div>
+          ) : songSearchTerm.trim() ? (
+            <div className="py-10 text-center text-xs text-[var(--text-muted)] font-medium">
+              No songs found for &quot;{songSearchTerm}&quot;
+            </div>
+          ) : (
+            <div className="space-y-3 py-1">
+              <div className="space-y-1">
+                {TRENDING_CAMPUS_TRACKS.map((track) => (
+                  <div
+                    key={track.id}
+                    onClick={() => handleSelectSong(track)}
+                    className="p-2 rounded-[20px] hover:bg-[var(--surface-sandstone)] border border-transparent hover:border-[var(--border-hairline)] transition-colors flex items-center justify-between gap-2.5 group cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <img
+                        src={track.image_url}
+                        alt={track.title}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-[10px] object-cover bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] shrink-0"
+                        onError={(e) => {
+                          (e.target as HTMLElement).setAttribute('src', '/avatars/coin-left.jpg');
+                        }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-[var(--text-ink)] truncate">
+                          {track.title}
+                        </p>
+                        <p className="text-[11px] font-normal text-[var(--text-muted)] truncate">
+                          {track.artist}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-1 rounded-full bg-[#8ed462] text-[#2c2e2a] font-medium text-[11px] shrink-0 flex items-center gap-1">
+                      <span>Attach</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </ModalShell>
+
+      {/* GIFs Modal */}
+      <ModalShell
+        isOpen={showGifModal}
+        onClose={() => setShowGifModal(false)}
+        ariaLabel="Select a GIF"
+        variant="center"
+        className="p-5 sm:p-6 max-w-md w-full text-left max-h-[80vh] flex flex-col overflow-hidden"
+      >
+        <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)] shrink-0">
+          <span className="text-sm font-medium text-[var(--text-ink)]">Select a GIF</span>
+          <button
+            type="button"
+            onClick={() => setShowGifModal(false)}
+            className="p-1.5 hover:bg-[var(--surface-sandstone)] rounded-full text-[var(--text-muted)] hover:text-[var(--text-ink)] cursor-pointer transition-colors"
+            aria-label="Close GIF picker"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="pt-3 pb-2 shrink-0">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={gifSearchTerm}
+              onChange={(e) => setGifSearchTerm(e.target.value)}
+              placeholder="Search GIFs..."
+              className="w-full ui-input pl-9 pr-3 py-1.5 text-xs rounded-full font-medium"
+            />
           </div>
         </div>
-      )}
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 shrink-0 scrollbar-none">
+          {CAMPUS_GIF_COLLECTIONS.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setGifCategory(cat.id)}
+              className={`px-3 py-1 text-xs font-medium rounded-full border whitespace-nowrap cursor-pointer transition-colors ${
+                gifCategory === cat.id
+                  ? 'bg-[#8ed462] text-[#2c2e2a] border-[#8ed462]'
+                  : 'bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)] border-[var(--border-hairline)]'
+              }`}
+            >
+              {cat.name}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto space-y-2 min-h-[180px]">
+          {(() => {
+            const allGifs: CampusGifItem[] = CAMPUS_GIF_COLLECTIONS.flatMap((c) => (c.gifs ? c.gifs : []));
+            const activeCategoryGifs: CampusGifItem[] = gifCategory === 'all'
+              ? allGifs
+              : (CAMPUS_GIF_COLLECTIONS.find((c) => c.id === gifCategory)?.gifs || []);
+
+            const filteredGifs: CampusGifItem[] = gifSearchTerm.trim()
+              ? allGifs.filter((g) => g.title.toLowerCase().includes(gifSearchTerm.toLowerCase()))
+              : activeCategoryGifs;
+
+            if (filteredGifs.length === 0) {
+              return (
+                <div className="py-8 text-center text-xs text-[var(--text-muted)] font-medium">
+                  No GIFs found
+                </div>
+              );
+            }
+
+            return (
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {filteredGifs.map((gif: CampusGifItem, idx: number) => (
+                  <button
+                    key={`${gif.url}-${idx}`}
+                    type="button"
+                    onClick={() => handleSelectPresetGif(gif.url)}
+                    className="relative rounded-[20px] border border-[var(--border-hairline)] overflow-hidden bg-[var(--surface-sandstone)] hover:border-[var(--text-ink)] transition-colors text-left cursor-pointer"
+                  >
+                    <img
+                      src={gif.url}
+                      alt={gif.title}
+                      className="w-full h-28 object-cover"
+                      loading="lazy"
+                    />
+                    <div className="p-1.5 bg-[var(--surface-card)] border-t border-[var(--border-hairline)] text-[10px] font-medium text-[var(--text-ink)] truncate">
+                      {gif.title}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      </ModalShell>
 
       {/* Sent Celebration Overlay */}
       {isNoteSentSuccess && (
-        <div className="fixed inset-0 z-[120] bg-white/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center animate-in fade-in duration-300">
+        <div className="fixed inset-0 z-[120] bg-[var(--surface-canvas)]/95 flex flex-col items-center justify-center p-6 text-center animate-in fade-in duration-300">
           <div className="max-w-xs w-full flex flex-col items-center text-center">
             <div className="w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center">
               <DotLottieReact
@@ -1362,11 +1331,11 @@ export const PostNotePage: React.FC = () => {
               />
             </div>
 
-            <h3 className="text-lg font-extrabold text-black mt-2">
+            <h3 className="text-lg font-medium text-[var(--text-ink)] mt-2">
               Note Shared
             </h3>
 
-            <p className="text-xs text-gray-500 mt-1">
+            <p className="text-xs text-[var(--text-muted)] mt-1">
               {postAsAdmin
                 ? 'Published live to Freedom Wall'
                 : 'Submitted for review'}

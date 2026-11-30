@@ -21,60 +21,18 @@ import { DedicateSongPage } from '../components/DedicateSongPage';
 import { StreakModal } from '../components/StreakModal';
 import { LoudspeakerModal } from '../components/LoudspeakerModal';
 import { LoudspeakerLiveBanner } from '../components/LoudspeakerLiveBanner';
+import { HeroPaperCutScene, CommunityPaperCutScene, FacebookIcon } from '../components/PaperCutArt';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
-import { getAvatarForPseudonym } from '../lib/constants';
-import { supabase, isSupabaseConfigured } from '../lib/supabase/client';
 import {
-  Sparkles,
   ShieldCheck,
-  Zap,
   Users,
-  Lock,
-  ArrowRight,
   MessageSquare,
-  ChevronDown,
   X,
   Radio,
   ExternalLink,
   Music,
-  Compass,
-  Heart,
-  MessageCircle,
-  Flame,
-  Globe,
-  Send,
+  ArrowRight,
 } from 'lucide-react';
-
-
-
-const formatRelativeTime = (timestamp?: number | string | null, currentNow: number = Date.now()): string => {
-  if (!timestamp) return 'Just now';
-  const numTimestamp = typeof timestamp === 'string' ? Number(timestamp) || Date.parse(timestamp) : timestamp;
-  if (!numTimestamp || isNaN(numTimestamp)) return 'Just now';
-
-  const diffSeconds = Math.max(0, Math.floor((currentNow - numTimestamp) / 1000));
-  if (diffSeconds < 45) return 'Just now';
-  const diffMinutes = Math.floor(diffSeconds / 60);
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
-  const diffHours = Math.floor(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return `${diffDays}d ago`;
-  const diffWeeks = Math.floor(diffDays / 7);
-  if (diffWeeks < 4) return `${diffWeeks}w ago`;
-  const diffMonths = Math.floor(diffDays / 30);
-  return `${diffMonths}mo ago`;
-};
-
-const FacebookIcon = ({ className = 'w-4 h-4' }: { className?: string }) => (
-  <svg className={className} fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-    <path
-      fillRule="evenodd"
-      d="M22 12c0-5.523-4.477-10-10-10S2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.878v-6.987h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.89h-2.33v6.988C18.343 21.128 22 16.991 22 12z"
-      clipRule="evenodd"
-    />
-  </svg>
-);
 
 export default function Home() {
   const {
@@ -91,8 +49,6 @@ export default function Home() {
     partnerLeft,
     actionToast,
     clearToast,
-    systemAnnouncement,
-    dismissAnnouncement,
     freedomPosts,
     cancelSearch,
     isMatchTransitioning,
@@ -143,31 +99,6 @@ export default function Home() {
     }
   };
 
-  const handleMidtermBannerClick = () => {
-    if (dotLottieRef.current) {
-      try {
-        dotLottieRef.current.stop();
-        dotLottieRef.current.play();
-      } catch (e) {}
-    }
-    setTransitionPhase('in');
-
-    // Mount destination page in background while splash is 100% covering screen
-    setTimeout(() => {
-      setViewState('midterm_szn');
-    }, 450);
-
-    // Smooth fade-out
-    setTimeout(() => {
-      setTransitionPhase('out');
-    }, 950);
-
-    // Clean up
-    setTimeout(() => {
-      setTransitionPhase('idle');
-    }, 1300);
-  };
-
   // Match Preloader Transition Trigger (green_splash_transition.lottie)
   React.useEffect(() => {
     if (isMatchTransitioning) {
@@ -179,7 +110,6 @@ export default function Home() {
       }
       setTransitionPhase('in');
 
-      // Hold splash transition as preloader while chatroom mounts & connects
       const timer1 = setTimeout(() => {
         setTransitionPhase('out');
       }, 1000);
@@ -230,7 +160,6 @@ export default function Home() {
     }
   }, [initSession, sendGlobalPresenceHeartbeat, queryPartnerPresence]);
 
-  // Prevent accidental page reloads while searching or active in a chat, and clean up queue on tab close
   React.useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (isSearching || (activeRoom && !partnerLeft)) {
@@ -255,11 +184,9 @@ export default function Home() {
     };
   }, [isSearching, activeRoom, partnerLeft]);
 
-  // Mobile browser history & hardware Back button synchronizer
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    // Ensure initial entry exists in history state
     const currentView = useChatStore.getState().viewState;
     try {
       window.history.replaceState({ viewState: currentView, isAppRoot: true }, '', window.location.pathname);
@@ -269,7 +196,6 @@ export default function Home() {
       const store = useChatStore.getState();
       const targetView = e.state?.viewState;
 
-      // Special handling when leaving active chatroom
       if (store.viewState === 'chat' && store.activeRoom && !store.partnerLeft) {
         const confirmLeave = window.confirm('Are you sure you want to leave the active chat?');
         if (!confirmLeave) {
@@ -282,11 +208,9 @@ export default function Home() {
       }
 
       if (targetView) {
-        // Direct transition without pushing a duplicate entry
         store.setViewState(targetView, false);
         store.popViewHistory();
       } else {
-        // If history state is null (e.g. backed to root of app), check viewHistory or return to landing
         if (store.viewHistory.length > 0) {
           store.goBack();
         } else if (store.viewState !== 'landing') {
@@ -305,19 +229,19 @@ export default function Home() {
     return <BannedScreen />;
   }
 
-  // Enforce Terms of Conduct (TOC) gate for the current browser session (allowing reading privacy policy)
   if (hasAcceptedToc === false && viewState !== 'privacy') {
     return <TermsOfConduct onAccept={handleAcceptToc} />;
   }
 
   return (
-    <div className={`flex flex-col bg-[#f4f4f0] dark:bg-[#0e0e11] text-[#000000] dark:text-[#f4f4f6] transition-colors duration-200 ${
-      viewState === 'chat' || viewState === 'kept_connections' ? 'h-[100dvh] max-h-[100dvh] overflow-hidden' : 'min-h-screen'
-    }`}>
-
-      {/* ── Preloaded Fullscreen Green Splash Transition Overlay (Instant & White Background) ── */}
+    <div
+      className={`flex flex-col bg-[var(--surface-canvas)] text-[var(--text-ink)] transition-colors duration-200 ${
+        viewState === 'chat' || viewState === 'kept_connections' ? 'h-[100dvh] max-h-[100dvh] overflow-hidden' : 'min-h-screen'
+      }`}
+    >
+      {/* ── Preloaded Fullscreen Splash Transition Overlay ── */}
       <div
-        className={`fixed inset-0 z-[9999] bg-white flex items-center justify-center overflow-hidden select-none ${
+        className={`fixed inset-0 z-[9999] bg-[var(--surface-canvas)] flex items-center justify-center overflow-hidden select-none ${
           transitionPhase === 'in'
             ? 'opacity-100 pointer-events-auto'
             : transitionPhase === 'out'
@@ -341,51 +265,51 @@ export default function Home() {
 
       {/* Floating Action Toast Notification */}
       {actionToast && (
-        <div className="fixed top-4 right-4 z-50 max-w-sm w-[calc(100%-2rem)] animate-in fade-in slide-in-from-top-3 duration-300">
-          <div className={`p-3 rounded-xl border-2 shadow-2xl flex items-center justify-between gap-3 text-xs font-bold ${
-            actionToast.type === 'error' || actionToast.type === 'ban'
-              ? 'bg-[#dc341e] text-white border-black'
-              : actionToast.type === 'block' || actionToast.type === 'report'
-              ? 'bg-black text-white border-black'
-              : 'bg-[#ffc900] text-black border-black'
-          }`}>
-            <div className="flex items-center gap-2">
-              <span>{actionToast.message}</span>
-            </div>
-            <button onClick={clearToast} className="p-0.5 hover:opacity-75 shrink-0">
+        <div className="fixed top-20 right-4 z-50 max-w-sm w-[calc(100%-2rem)] animate-in fade-in slide-in-from-top-3 duration-200">
+          <div
+            className={`px-4 py-3 rounded-[20px] border flex items-center justify-between gap-3 text-xs font-medium ${
+              actionToast.type === 'error' || actionToast.type === 'ban'
+                ? 'bg-[var(--color-danger-bg)] text-[var(--color-danger-ink)] border-[var(--color-danger-border)]'
+                : actionToast.type === 'block' || actionToast.type === 'report'
+                ? 'bg-[var(--surface-sandstone)] text-[var(--text-ink)] border-[var(--border-hairline)]'
+                : 'bg-[var(--color-sunshine-pop)] text-[#2c2e2a] border-[#2c2e2a]/20'
+            }`}
+          >
+            <span>{actionToast.message}</span>
+            <button onClick={clearToast} className="p-1 rounded-full hover:opacity-75 shrink-0 cursor-pointer" aria-label="Dismiss notification">
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Campus Loudspeaker Live Banner (Outside Chatroom) ───────────────── */}
+      {/* Campus Loudspeaker Live Banner */}
       {viewState !== 'chat' && <LoudspeakerLiveBanner />}
 
-      {/* ── Active Background Matchmaking Search Floating Bar ──────────────── */}
+      {/* Floating Active Matchmaking Status Bar */}
       {isSearching && viewState !== 'queue' && viewState !== 'chat' && (
         <aside
           aria-label="Active Matchmaking Status"
           onClick={() => setViewState('queue')}
-          className="fixed bottom-16 sm:bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-2rem)] bg-[#1c1e21] hover:bg-[#282b30] text-white px-3.5 py-2.5 rounded-2xl shadow-[0_8px_28px_rgba(0,0,0,0.35)] border-2 border-black flex items-center justify-between gap-2.5 animate-in slide-in-from-bottom-4 duration-200 cursor-pointer transition-all hover:scale-[1.01] active:scale-[0.99]"
+          className="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-2rem)] bg-[var(--surface-card)] text-[var(--text-ink)] px-4 py-3 rounded-[20px] border border-[var(--border-hairline)] flex items-center justify-between gap-2.5 cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e] animate-ping shrink-0" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-grass)] animate-ping shrink-0" />
             <div className="min-w-0">
-              <p className="text-xs font-bold truncate flex items-center gap-1.5">
+              <p className="text-xs font-medium truncate flex items-center gap-1.5">
                 <span>Looking for match...</span>
-                <span className="text-[#ffc900] font-mono text-[11px]">
+                <span className="text-[var(--accent-maroon-ink)] font-mono text-[11px]">
                   {Math.floor(searchingTimeSeconds / 60).toString().padStart(2, '0')}:{(searchingTimeSeconds % 60).toString().padStart(2, '0')}
                 </span>
               </p>
-              <p className="text-[10px] text-gray-400 truncate">
-                Tap anywhere to return to searching screen
+              <p className="text-[11px] text-[var(--text-muted)] truncate">
+                Tap to open queue screen
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="px-2.5 py-1 bg-[#ffc900] text-black text-[11px] font-extrabold rounded-lg">
-              Back
+            <span className="px-3 py-1 bg-[var(--accent-grass)] text-[#2c2e2a] text-xs font-medium rounded-full">
+              Open
             </span>
             <button
               type="button"
@@ -393,7 +317,7 @@ export default function Home() {
                 e.stopPropagation();
                 cancelSearch();
               }}
-              className="px-2.5 py-1 bg-white/10 hover:bg-red-600 hover:text-white text-gray-300 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer"
+              className="px-3 py-1 bg-[var(--surface-sandstone)] hover:bg-[var(--color-danger-bg)] hover:text-[var(--color-danger-ink)] text-[var(--text-ink)] text-xs font-medium rounded-full transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -401,20 +325,13 @@ export default function Home() {
         </aside>
       )}
 
-      {/* Top Navbar (Hidden in chatroom view, during active queue searching, and on search timeout) */}
       {!shouldHideNavAndFooter && <Navbar />}
 
-      {/* Main Content View Switcher */}
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-
         {viewState === 'register' && <RegistrationModal />}
-
         {viewState === 'queue' && <MatchmakingScreen />}
-
         {viewState === 'chat' && <ChatRoom />}
-
         {viewState === 'admin' && <AdminDashboard />}
-
         {viewState === 'freedom_wall' && <FreedomWall />}
         {viewState === 'add_note' && <PostNotePage />}
         {viewState === 'music_wall' && <MusicWall />}
@@ -426,299 +343,275 @@ export default function Home() {
         {viewState === 'kept_connections' && <KeptConnectionsPage />}
 
         {viewState === 'landing' && (
-          <div className="w-full text-black dark:text-[#f4f4f6] font-sans transition-colors duration-200">
-            {/* ── HERO SECTION ──────────────────────────────────────────────── */}
-            <section className="sm:pt-6 sm:pb-12 sm:px-6 max-w-[1100px] mx-auto">
-              <div className="text-center max-w-3xl mx-auto space-y-6">
+          <div className="w-full text-[var(--text-ink)] font-sans transition-colors duration-200">
+            {/* ── ABOVE-THE-FOLD EDITORIAL HERO + RETENTION TRIGGERS ───────── */}
+            <section className="pt-6 sm:pt-10 pb-8 sm:pb-12 px-4 sm:px-6 max-w-[1200px] mx-auto">
+              <div className="text-center max-w-4xl mx-auto space-y-5 sm:space-y-7">
+                <h1 className="display-hero">
+                  Talk across colleges.
+                </h1>
 
-                {/* 3 Uniform Feature Quick-Jump Cards */}
-                <div className="grid grid-cols-3 gap-2.5 sm:gap-4 max-w-lg mx-auto w-full px-4 pt-1">
-                  {/* 1. Live 1-on-1 Chat */}
+                <p className="text-[15px] sm:text-[18px] leading-[1.5] text-[var(--text-muted)] max-w-xl mx-auto font-normal">
+                  Anonymous 1-on-1 chat, confessions, and song dedications built for Capitol University students.
+                </p>
+
+                {/* Ghost Primary CTA with Embedded Sky Pop Circle Indicator */}
+                <div className="flex flex-col items-center gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => setViewState(currentUser ? 'queue' : 'register')}
-                    className="relative p-3 sm:p-4 bg-white dark:bg-[#18181b] hover:bg-[#fff8e6] dark:hover:bg-neutral-800 border-2 border-black dark:border-white/20 rounded-2xl flex flex-col items-center gap-1.5 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.15)] hover:-translate-y-0.5 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all text-center group cursor-pointer"
+                    className="btn-pill-ghost pl-6 pr-2.5 py-2.5 text-[15px]"
                   >
-                    <span className="absolute top-2 right-2 flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00e599] opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00e599]"></span>
+                    <span>Start Matching</span>
+                    <span className="w-8 h-8 rounded-full bg-[var(--color-sky-pop)] text-[#2c2e2a] flex items-center justify-center shrink-0">
+                      <ArrowRight className="w-4 h-4" />
                     </span>
+                  </button>
 
-                    <div className="w-10 h-10 rounded-xl bg-[#701a31] text-white flex items-center justify-center border-2 border-black shadow-xs group-hover:scale-105 transition-all">
-                      <MessageSquare className="w-5 h-5 stroke-[2.5]" />
+                  <button
+                    type="button"
+                    onClick={() => setViewState('privacy')}
+                    className="text-xs text-[var(--text-muted)] border-b border-[#80827f] hover:text-[var(--text-ink)] transition-colors cursor-pointer pb-0.5"
+                  >
+                    No student IDs or logins • Read Privacy Guarantee
+                  </button>
+                </div>
+
+                {/* 3 Uniform Quick-Jump Retention Cards (20px radius on 360px mobile; 50px on sm+) */}
+                <div className="grid grid-cols-3 gap-2.5 sm:gap-4 max-w-2xl mx-auto w-full pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setViewState(currentUser ? 'queue' : 'register')}
+                    className="relative p-3 sm:p-5 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] sm:rounded-[50px] flex flex-col items-center gap-2 transition-colors text-center cursor-pointer"
+                  >
+                    <span className="absolute top-3 right-3 sm:top-4 sm:right-5 flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--accent-grass)] opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--accent-grass)]" />
+                    </span>
+                    <div className="w-10 h-10 rounded-full bg-[var(--accent-grass)] text-[#2c2e2a] flex items-center justify-center">
+                      <MessageSquare className="w-5 h-5" />
                     </div>
-                    <div className="min-w-0">
-                      <span className="block text-xs sm:text-sm font-black text-black dark:text-white leading-tight truncate">1-on-1 Chat</span>
-                      <span className="inline-block text-[10px] text-emerald-600 dark:text-emerald-400 font-extrabold mt-0.5">Live Match</span>
+                    <div className="min-w-0 w-full">
+                      <span className="block text-[11px] sm:text-[15px] font-medium text-[var(--text-ink)] leading-snug">
+                        1-on-1 Chat
+                      </span>
+                      <span className="inline-block text-[10px] sm:text-[11px] text-[var(--color-success-ink)] font-normal mt-0.5">
+                        Live Match
+                      </span>
                     </div>
                   </button>
 
-                  {/* 2. Freedom Wall */}
                   <button
                     type="button"
                     onClick={() => setViewState('freedom_wall')}
-                    className="relative p-3 sm:p-4 bg-white dark:bg-[#18181b] hover:bg-[#fff1f3] dark:hover:bg-[#271216] border-2 border-black dark:border-white/20 rounded-2xl flex flex-col items-center gap-1.5 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.15)] hover:-translate-y-0.5 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all text-center group cursor-pointer"
+                    className="relative p-2.5 sm:p-5 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] sm:rounded-[50px] flex flex-col items-center gap-2 transition-colors text-center cursor-pointer"
                   >
-                    <div className="w-10 h-10 rounded-xl bg-[#ffc900] text-black flex items-center justify-center border-2 border-black shadow-xs group-hover:scale-105 transition-all">
-                      <Radio className="w-5 h-5 stroke-[2.5]" />
+                    <div className="w-10 h-10 rounded-full bg-[var(--color-sunshine-pop)] text-[#2c2e2a] flex items-center justify-center">
+                      <Radio className="w-5 h-5" />
                     </div>
-                    <div className="min-w-0">
-                      <span className="block text-xs sm:text-sm font-black text-black dark:text-white leading-tight truncate">Freedom Wall</span>
-                      <span className="inline-block text-[10px] text-[#701a31] dark:text-[#ff90e8] font-extrabold mt-0.5 truncate">
+                    <div className="min-w-0 w-full">
+                      <span className="block text-[11px] sm:text-[15px] font-medium text-[var(--text-ink)] leading-snug">
+                        Freedom Wall
+                      </span>
+                      <span className="inline-block text-[10px] sm:text-[11px] text-[var(--accent-maroon-ink)] font-normal mt-0.5">
                         {freedomPosts.length > 0 ? `${freedomPosts.length} Notes` : 'Campus Notes'}
                       </span>
                     </div>
                   </button>
 
-                  {/* 3. Music Wall */}
                   <button
                     type="button"
                     onClick={() => setViewState('music_wall')}
-                    className="relative p-3 sm:p-4 bg-white dark:bg-[#18181b] hover:bg-[#ffe3e8] dark:hover:bg-[#35181e] border-2 border-black dark:border-white/20 rounded-2xl flex flex-col items-center gap-1.5 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.15)] hover:-translate-y-0.5 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all text-center group cursor-pointer"
+                    className="relative p-2.5 sm:p-5 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] sm:rounded-[50px] flex flex-col items-center gap-2 transition-colors text-center cursor-pointer"
                   >
-                    <div className="w-10 h-10 rounded-xl bg-[#ff90e8] text-black flex items-center justify-center border-2 border-black shadow-xs group-hover:scale-105 transition-all">
-                      <Music className="w-5 h-5 stroke-[2.5]" />
+                    <div className="w-10 h-10 rounded-full bg-[var(--color-coral-pop)] text-[#2c2e2a] flex items-center justify-center">
+                      <Music className="w-5 h-5" />
                     </div>
-                    <div className="min-w-0">
-                      <span className="block text-xs sm:text-sm font-black text-black dark:text-white leading-tight truncate">Music Wall</span>
-                      <span className="inline-block text-[10px] text-zinc-600 dark:text-zinc-400 font-extrabold mt-0.5">Dedications</span>
+                    <div className="min-w-0 w-full">
+                      <span className="block text-[11px] sm:text-[15px] font-medium text-[var(--text-ink)] leading-snug">
+                        Music Wall
+                      </span>
+                      <span className="inline-block text-[10px] sm:text-[11px] text-[var(--text-muted)] font-normal mt-0.5">
+                        Dedications
+                      </span>
                     </div>
-                  </button>
-                </div>
-
-                {/* Primary CTA Button */}
-                <div className="pt-2 px-4 flex flex-col sm:flex-row items-center justify-center gap-3">
-                  {currentUser ? (
-                    <button
-                      type="button"
-                      onClick={() => setViewState('queue')}
-                      className="w-full sm:w-auto px-8 py-3.5 bg-black dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-black font-black text-sm sm:text-base rounded-2xl border-2 border-black dark:border-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] dark:shadow-[3px_3px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex items-center justify-center gap-2"
-                    >
-                      <span>Start Matching</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setViewState('register')}
-                      className="w-full sm:w-auto px-8 py-3.5 bg-black dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-black font-black text-sm sm:text-base rounded-2xl border-2 border-black dark:border-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] dark:shadow-[3px_3px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex items-center justify-center gap-2"
-                    >
-                      <span>Start Matching</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Micro Privacy Note */}
-                <div className="pt-1 flex flex-col items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400 font-medium">
-                  <p className="text-[11px] sm:text-xs">No real names, student numbers, or university logins required &middot; Ephemeral chat sessions.</p>
-                  <button
-                    type="button"
-                    onClick={() => setViewState('privacy')}
-                    className="text-[11px] sm:text-xs font-black text-[#701a31] dark:text-[#ff90e8] hover:underline flex items-center gap-1 transition-colors"
-                  >
-                    <span>Read Privacy &amp; Data Transparency Guarantee</span>
-                    <span>&rarr;</span>
                   </button>
                 </div>
               </div>
+
+              {/* Paper-Cut Character Art Sitting Directly on Cream Canvas */}
+              <div className="mt-8 sm:mt-12">
+                <HeroPaperCutScene />
+              </div>
             </section>
 
-            {/* ── CORE HIGHLIGHTS SECTION (3 Uniform Columns) ────────────────── */}
-            <section id="features" className="py-8 sm:py-14 px-3 sm:px-6 max-w-[1100px] mx-auto border-t border-zinc-200 dark:border-zinc-800">
-              <div className="text-center max-w-xl mx-auto mb-8 sm:mb-12 space-y-2">
-                <span className="bg-[#701a31] text-white text-[11px] font-black px-3 py-1 rounded-full border border-black uppercase tracking-wider shadow-2xs inline-block">
-                  Campus Platform
+            {/* ── FEATURES SECTION ──────────────────────────────────────────── */}
+            <section id="features" className="py-14 sm:py-20 px-4 sm:px-6 max-w-[1200px] mx-auto border-t border-[var(--border-hairline)]">
+              <div className="text-center max-w-2xl mx-auto mb-10 sm:mb-14 space-y-3">
+                <span className="bg-[var(--accent-grass)] text-[#2c2e2a] text-xs font-medium px-3.5 py-1 rounded-[10px] inline-block">
+                  Capitol University
                 </span>
-                <h2 className="text-2xl sm:text-3xl font-black text-black dark:text-white tracking-tight">
-                  Designed for Capitol University
+                <h2 className="text-[30px] sm:text-[53px] leading-[1.15] tracking-heading font-medium text-[var(--text-ink)]">
+                  Meet students safely.
                 </h2>
-                <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 font-medium">
-                  Everything you need to discover new friendships and explore campus life safely.
+                <p className="text-[15px] sm:text-[17px] leading-[1.5] text-[var(--text-muted)]">
+                  Discover friendships across campus departments without trading away your real identity.
                 </p>
               </div>
 
-              <div className="grid md:grid-cols-3 gap-4 sm:gap-6">
-                {/* 1. Department Filtering */}
-                <div className="bg-white dark:bg-[#18181b] p-5 sm:p-6 rounded-2xl border-2 border-black dark:border-[#27272a] shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] dark:shadow-[3px_3px_0px_0px_rgba(255,255,255,0.08)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all flex flex-col justify-between">
+              <div className="grid md:grid-cols-3 gap-5 sm:gap-6">
+                <div className="surface-card p-6 sm:p-7 flex flex-col justify-between">
                   <div className="space-y-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#701a31] text-white border-2 border-black flex items-center justify-center shadow-xs">
+                    <div className="w-11 h-11 rounded-full bg-[var(--accent-grass)] text-[#2c2e2a] flex items-center justify-center">
                       <Users className="w-5 h-5" />
                     </div>
-                    <h3 className="text-base sm:text-lg font-black text-black dark:text-white tracking-tight">
-                      Smart Department Matching
+                    <h3 className="text-[20px] sm:text-[24px] leading-[1.25] font-medium text-[var(--text-ink)]">
+                      Department Filters
                     </h3>
-                    <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      Pair with students from your own college or explore connections across Computer Studies, Engineering, Nursing, Business, CAS, Maritime, Education, and Criminology.
+                    <p className="text-[15px] leading-[1.5] text-[var(--text-muted)]">
+                      Match inside your own college or pair across Computer Studies, Engineering, Nursing, Business, CAS, Maritime, Education, and Criminology.
                     </p>
                   </div>
                 </div>
 
-                {/* 2. Zero-Log Privacy */}
-                <div className="bg-white dark:bg-[#18181b] p-5 sm:p-6 rounded-2xl border-2 border-black dark:border-[#27272a] shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] dark:shadow-[3px_3px_0px_0px_rgba(255,255,255,0.08)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all flex flex-col justify-between">
+                <div className="surface-card p-6 sm:p-7 flex flex-col justify-between">
                   <div className="space-y-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#00e599] text-black border-2 border-black flex items-center justify-center shadow-xs">
+                    <div className="w-11 h-11 rounded-full bg-[var(--color-sky-pop)] text-[#2c2e2a] flex items-center justify-center">
                       <ShieldCheck className="w-5 h-5" />
                     </div>
-                    <h3 className="text-base sm:text-lg font-black text-black dark:text-white tracking-tight">
+                    <h3 className="text-[20px] sm:text-[24px] leading-[1.25] font-medium text-[var(--text-ink)]">
                       Ephemeral &amp; Anonymous
                     </h3>
-                    <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      Chats exist in temporary memory only. No transcripts or sensitive data are stored, and messages automatically vanish forever when conversations finish.
+                    <p className="text-[15px] leading-[1.5] text-[var(--text-muted)]">
+                      Private chats live in temporary memory only and clear when sessions end—zero transcripts, real names, or school portal logins collected.
                     </p>
                   </div>
                 </div>
 
-                {/* 3. Community Wall & Kept Connections */}
-                <div className="bg-white dark:bg-[#18181b] p-5 sm:p-6 rounded-2xl border-2 border-black dark:border-[#27272a] shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] dark:shadow-[3px_3px_0px_0px_rgba(255,255,255,0.08)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all flex flex-col justify-between">
+                <div className="surface-card p-6 sm:p-7 flex flex-col justify-between">
                   <div className="space-y-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#ffc900] text-black border-2 border-black flex items-center justify-center shadow-xs">
+                    <div className="w-11 h-11 rounded-full bg-[var(--color-sunshine-pop)] text-[#2c2e2a] flex items-center justify-center">
                       <Radio className="w-5 h-5" />
                     </div>
-                    <h3 className="text-base sm:text-lg font-black text-black dark:text-white tracking-tight">
-                      Freedom Wall &amp; Friends
+                    <h3 className="text-[20px] sm:text-[24px] leading-[1.25] font-medium text-[var(--text-ink)]">
+                      Freedom &amp; Music Walls
                     </h3>
-                    <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      Post anonymous notes, react to campus confessions, listen to shared music dedications, and save 1 kept connection to direct message even after skipping.
+                    <p className="text-[15px] leading-[1.5] text-[var(--text-muted)]">
+                      Share anonymous campus notes, vote on polls, dedicate songs with synced previews, and broadcast messages via Campus Loudspeaker.
                     </p>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* ── OFFICIAL FACEBOOK COMMUNITY SHOWCASE ──────────────────────── */}
-            <section className="py-6 sm:py-10 px-3 sm:px-6 max-w-[1100px] mx-auto">
-              <div className="bg-white dark:bg-[#18181b] border-2 border-black dark:border-[#27272a] rounded-3xl p-6 sm:p-8 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.08)]">
-                <div className="flex flex-col lg:flex-row items-center justify-between gap-6 sm:gap-8">
-                  {/* Left Info Column */}
-                  <div className="flex-1 space-y-3 text-left">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#1877f2]/10 border border-[#1877f2]/30 text-[#1877f2] font-black text-xs rounded-full shadow-2xs">
-                      <FacebookIcon className="w-3.5 h-3.5 fill-[#1877f2]" />
-                      <span>Official Facebook Page</span>
-                    </div>
+            {/* ── COMMUNITY SHOWCASE (DESIGN.md Service Card Link Pattern) ─── */}
+            <section className="py-10 sm:py-16 px-4 sm:px-6 max-w-[1200px] mx-auto">
+              <div className="surface-card p-6 sm:p-10">
+                <div className="flex flex-col lg:flex-row items-center justify-between gap-8">
+                  <div className="flex-1 space-y-4 text-left">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-[var(--surface-sandstone)] text-[var(--text-ink)] font-medium text-xs rounded-[10px]">
+                      <FacebookIcon className="w-3.5 h-3.5" />
+                      <span>Community Page</span>
+                    </span>
 
-                    <h2 className="text-xl sm:text-3xl font-black text-black dark:text-white tracking-tight leading-tight">
-                      Follow CapiTalk on Facebook
+                    <h2 className="text-[30px] sm:text-[53px] leading-[1.1] tracking-heading font-medium text-[var(--text-ink)]">
+                      Follow CapiTalk updates.
                     </h2>
 
-                    <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      Stay updated with campus news, platform maintenance notices, trending Freedom Wall highlights, and official community announcements.
+                    <p className="text-[15px] sm:text-[17px] leading-[1.5] text-[var(--text-muted)] max-w-xl">
+                      Catch trending Freedom Wall highlights, campus announcements, and downtime notices on the official community page.
                     </p>
 
-                    <div className="pt-2 flex flex-col sm:flex-row items-center gap-3">
+                    <div className="pt-1">
                       <a
                         href="https://www.facebook.com/share/17PF9MvuSC/"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-full sm:w-auto text-xs sm:text-sm px-6 py-3 bg-[#1877f2] hover:bg-[#166fe5] text-white font-black rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex items-center justify-center gap-2 transition-all active:scale-98"
+                        className="btn-pill-coral pl-5 pr-2.5 py-2.5"
                       >
-                        <FacebookIcon className="w-4 h-4 fill-white" />
+                        <FacebookIcon className="w-4 h-4" />
                         <span>Visit Facebook Page</span>
-                        <ExternalLink className="w-3.5 h-3.5 ml-0.5" />
+                        <span className="w-7 h-7 rounded-full bg-white text-[#2c2e2a] flex items-center justify-center">
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </span>
                       </a>
                     </div>
                   </div>
 
-                  {/* Right Visual Card */}
-                  <div className="w-full lg:w-[320px] shrink-0 flex justify-center">
-                    <a
-                      href="https://www.facebook.com/share/17PF9MvuSC/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block group relative rounded-2xl overflow-hidden border-2 border-black dark:border-white/20 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:scale-[1.02] active:scale-[0.99] transition-all bg-[#701a31] max-w-[280px]"
-                    >
-                      <div className="relative aspect-[3/1] w-full overflow-hidden bg-[#701a31] border-b-2 border-black">
-                        <img
-                          src="/images/fb-cover-banner.png"
-                          alt="CapiTalk Facebook Banner"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <div className="relative bg-[#1c1c1e] p-2 text-white">
-                        <img
-                          src="/images/fb-page-preview.png"
-                          alt="CapiTalk Facebook Page Preview"
-                          className="w-full h-auto rounded-xl object-contain shadow-md"
-                        />
-                      </div>
-                    </a>
+                  <div className="w-full lg:w-[340px] shrink-0 flex justify-center">
+                    <CommunityPaperCutScene />
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* ── DATA PRIVACY & NON-AFFILIATION DISCLAIMER ─────────────────── */}
-            <section className="py-6 sm:py-10 px-3 sm:px-6 max-w-[1100px] mx-auto">
-              <div className="bg-[#fff8e6] dark:bg-[#1f1a14] border-2 border-black dark:border-[#ffc900]/30 rounded-3xl p-6 sm:p-8 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] dark:shadow-[3px_3px_0px_0px_rgba(255,201,0,0.1)] text-left flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-                <div className="max-w-2xl space-y-1.5">
-                  <span className="bg-[#ffc900] text-black text-[10px] sm:text-xs font-black px-2.5 py-0.5 rounded-full border border-black uppercase tracking-wider shadow-2xs inline-block">
-                    Student Data Guarantee
+            {/* ── STUDENT DATA GUARANTEE (Sandstone Surface + Maroon CTA) ────── */}
+            <section className="py-10 sm:py-16 px-4 sm:px-6 max-w-[1200px] mx-auto">
+              <div className="bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[50px] p-6 sm:p-10 text-left flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+                <div className="max-w-2xl space-y-2">
+                  <span className="bg-[var(--accent-maroon-fill)] text-white text-xs font-medium px-3 py-1 rounded-[10px] inline-block">
+                    Capitol Student Privacy
                   </span>
-                  <h3 className="text-lg sm:text-2xl font-black text-black dark:text-white tracking-tight">
-                    Zero Data Harvested &middot; Student-Led Community
+                  <h3 className="text-[24px] sm:text-[30px] leading-[1.2] font-medium text-[var(--text-ink)]">
+                    Zero Data Harvested &middot; Student-Led
                   </h3>
-                  <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 font-medium leading-relaxed">
-                    CapiTalk is an independent student project created exclusively for Capitol University students. No student ID numbers, university portal logins, or real personal details are ever collected.
+                  <p className="text-[15px] leading-[1.5] text-[var(--text-ink)]">
+                    CapiTalk is an independent project for Capitol University students. No student ID numbers, portal credentials, or personal contact details are collected.
                   </p>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-semibold pt-1">
-                    * CapiTalk is an independent platform and is not officially affiliated with Capitol University administration.
+                  <p className="text-xs text-[var(--text-muted)] pt-1">
+                    * Independent campus platform; not affiliated with Capitol University administration.
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setViewState('privacy')}
-                  className="px-5 py-2.5 bg-[#701a31] hover:bg-[#4d0d1f] text-white font-black text-xs rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] shrink-0 self-start md:self-center cursor-pointer transition-all active:scale-95"
+                  className="btn-pill-maroon shrink-0 self-start md:self-center"
                 >
-                  <span>Read Privacy Policy &rarr;</span>
+                  <span>Read Privacy Policy</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             </section>
 
             {/* ── COMMUNITY GUIDELINES ──────────────────────────────────────── */}
-            <section className="py-10 sm:py-14 px-3 sm:px-6 max-w-[1100px] mx-auto border-t border-zinc-200 dark:border-zinc-800">
+            <section className="py-12 sm:py-16 px-4 sm:px-6 max-w-[1200px] mx-auto border-t border-[var(--border-hairline)]">
               <div className="max-w-3xl mx-auto space-y-6">
-                <div className="text-center space-y-1.5">
-                  <h2 className="text-xl sm:text-2xl font-black text-black dark:text-white tracking-tight">
+                <div className="text-center space-y-2">
+                  <h2 className="text-[30px] leading-[1.2] font-medium text-[var(--text-ink)]">
                     Community Guidelines
                   </h2>
-                  <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 font-medium">
-                    Keeping CapiTalk respectful, safe, and positive for all students.
+                  <p className="text-[15px] text-[var(--text-muted)]">
+                    Simple norms that keep conversations welcoming for every student.
                   </p>
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
-                  <div className="p-4 bg-white dark:bg-[#18181b] border-2 border-black dark:border-[#27272a] rounded-2xl shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.06)] space-y-1">
-                    <h4 className="font-black text-black dark:text-white text-xs sm:text-sm flex items-center gap-1.5">
-                      Respect Every Peer
-                    </h4>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      Treat every student with dignity. Bullying, hate speech, or harassment results in immediate restrictions.
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="surface-sheet sm:rounded-[50px] p-5 sm:p-6 space-y-1.5">
+                    <h4 className="font-medium text-[15px] text-[var(--text-ink)]">Respect Every Peer</h4>
+                    <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-[1.5]">
+                      Bullying, hate speech, and targeted harassment lead to immediate restriction.
                     </p>
                   </div>
 
-                  <div className="p-4 bg-white dark:bg-[#18181b] border-2 border-black dark:border-[#27272a] rounded-2xl shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.06)] space-y-1">
-                    <h4 className="font-black text-black dark:text-white text-xs sm:text-sm flex items-center gap-1.5">
-                      Protect Your Privacy
-                    </h4>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      Never share real passwords, personal phone numbers, physical addresses, or ID credentials in chat.
+                  <div className="surface-sheet sm:rounded-[50px] p-5 sm:p-6 space-y-1.5">
+                    <h4 className="font-medium text-[15px] text-[var(--text-ink)]">Protect Your Privacy</h4>
+                    <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-[1.5]">
+                      Never share passwords, personal phone numbers, home addresses, or ID credentials.
                     </p>
                   </div>
 
-                  <div className="p-4 bg-white dark:bg-[#18181b] border-2 border-black dark:border-[#27272a] rounded-2xl shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.06)] space-y-1">
-                    <h4 className="font-black text-black dark:text-white text-xs sm:text-sm flex items-center gap-1.5">
-                      Prohibited Media
-                    </h4>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      NSFW images, explicit content, spam links, and offensive files are blocked by moderation filters.
+                  <div className="surface-sheet sm:rounded-[50px] p-5 sm:p-6 space-y-1.5">
+                    <h4 className="font-medium text-[15px] text-[var(--text-ink)]">Clean Wall Content</h4>
+                    <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-[1.5]">
+                      Explicit media, spam links, and abusive submissions are filtered and moderated.
                     </p>
                   </div>
 
-                  <div className="p-4 bg-white dark:bg-[#18181b] border-2 border-black dark:border-[#27272a] rounded-2xl shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.06)] space-y-1">
-                    <h4 className="font-black text-black dark:text-white text-xs sm:text-sm flex items-center gap-1.5">
-                      Live Moderation
-                    </h4>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 font-medium leading-relaxed">
-                      Use the top Report and Block tools anytime to alert moderators or permanently block troublesome users.
+                  <div className="surface-sheet sm:rounded-[50px] p-5 sm:p-6 space-y-1.5">
+                    <h4 className="font-medium text-[15px] text-[var(--text-ink)]">Use Report &amp; Block</h4>
+                    <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-[1.5]">
+                      Use top chat tools anytime to flag bad behavior or prevent future re-pairing.
                     </p>
                   </div>
                 </div>
@@ -728,40 +621,58 @@ export default function Home() {
         )}
       </main>
 
-      {/* FOOTER — hidden during active chat, active search, and search timeout */}
+      {/* ── SUNSHINE POP CLOSING FOOTER BAND ─────────────────────────────────── */}
       {!shouldHideNavAndFooter && (
-        <footer className="bg-[#f4f4f0] dark:bg-[#0e0e11] border-t border-[#d1d5dc] dark:border-[#27272a] pt-8 pb-24 sm:py-8 px-4 sm:px-8 mt-auto transition-colors duration-200">
-          <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
-            <div className="flex flex-col sm:flex-row items-center gap-2.5 text-center sm:text-left">
-              <div className="flex items-center gap-2">
-                <CoinMascot size={28} tiltAngle={-6} />
-                <span className="font-extrabold text-sm text-black dark:text-white">CapiTalk</span>
-              </div>
+        <footer className="bg-[var(--color-sunshine-pop)] dark:bg-[var(--surface-sandstone)] text-[#2c2e2a] dark:text-[var(--text-ink)] border-t border-[var(--border-hairline)] pt-10 pb-24 sm:py-12 px-4 sm:px-8 mt-auto transition-colors duration-200">
+          <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row items-center justify-between gap-5">
+            <div className="flex items-center gap-2.5">
+              <CoinMascot size={28} tiltAngle={-6} />
+              <span className="font-medium text-[17px]">CapiTalk</span>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-bold text-[#242423] dark:text-neutral-300">
-              <button onClick={() => setViewState('landing')} className="hover:text-black dark:hover:text-white transition-colors">
+            <div className="flex flex-wrap items-center justify-center gap-5 text-[15px] font-normal">
+              <button
+                type="button"
+                onClick={() => setViewState('landing')}
+                className="border-b border-[#2c2e2a] dark:border-[var(--text-ink)] hover:opacity-75 transition-opacity cursor-pointer"
+              >
                 Home
               </button>
-              <button onClick={() => setViewState('register')} className="hover:text-black dark:hover:text-white transition-colors">
+              <button
+                type="button"
+                onClick={() => setViewState('register')}
+                className="border-b border-[#2c2e2a] dark:border-[var(--text-ink)] hover:opacity-75 transition-opacity cursor-pointer"
+              >
                 Register
               </button>
-              <button onClick={() => setViewState('freedom_wall')} className="hover:text-black dark:hover:text-white transition-colors">
+              <button
+                type="button"
+                onClick={() => setViewState('freedom_wall')}
+                className="border-b border-[#2c2e2a] dark:border-[var(--text-ink)] hover:opacity-75 transition-opacity cursor-pointer"
+              >
                 Freedom Wall
               </button>
-              <button onClick={() => setViewState('terms')} className="hover:text-[#701a31] dark:hover:text-[#ff90e8] font-extrabold transition-colors">
-                Terms and Conditions
+              <button
+                type="button"
+                onClick={() => setViewState('terms')}
+                className="border-b border-[#2c2e2a] dark:border-[var(--text-ink)] hover:opacity-75 transition-opacity cursor-pointer"
+              >
+                Terms
               </button>
-              <button onClick={() => setViewState('privacy')} className="text-[#701a31] dark:text-[#ff90e8] hover:underline font-extrabold transition-colors">
+              <button
+                type="button"
+                onClick={() => setViewState('privacy')}
+                className="border-b border-[#2c2e2a] dark:border-[var(--text-ink)] hover:opacity-75 transition-opacity cursor-pointer"
+              >
                 Privacy Policy
               </button>
               <a
                 href="https://www.facebook.com/share/17PF9MvuSC/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#1877f2] hover:bg-[#166fe5] text-white rounded-full font-extrabold text-xs shadow-2xs border border-black dark:border-white/20 transition-all hover:scale-105 active:scale-95"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-white text-[#2c2e2a] border border-[#2c2e2a]/20 rounded-[50px] text-sm font-medium hover:opacity-90 transition-opacity"
               >
-                <FacebookIcon className="w-3.5 h-3.5 fill-white" />
+                <FacebookIcon className="w-3.5 h-3.5" />
                 <span>Facebook Page</span>
               </a>
             </div>
@@ -769,16 +680,12 @@ export default function Home() {
         </footer>
       )}
 
-
-
-      {/* Daily Streak Flame Celebration Modal */}
       <StreakModal
         isOpen={showStreakCelebrationModal}
         onClose={() => setShowStreakCelebrationModal(false)}
         streakCount={streakCount}
       />
 
-      {/* Campus Loudspeaker Booking & Timetable Modal */}
       <LoudspeakerModal />
     </div>
   );

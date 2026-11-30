@@ -25,13 +25,13 @@ export const CoinMascot: React.FC<CoinMascotProps> = ({
       }}
     >
       <div
-        className="w-full h-full rounded-full bg-[#701a31] border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] transition-transform hover:scale-105"
+        className="w-full h-full rounded-full bg-[var(--accent-maroon-fill)] border-[1.5px] border-[var(--text-ink)] flex items-center justify-center transition-transform hover:scale-105"
         style={{
           borderRadius: '50% / 45%',
         }}
       >
         <span
-          className="font-extrabold text-white tracking-tighter"
+          className="font-medium text-white tracking-tight"
           style={{ fontSize: `${size * 0.45}px` }}
         >
           {symbol}

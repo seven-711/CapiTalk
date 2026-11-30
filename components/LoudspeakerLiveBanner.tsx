@@ -3,8 +3,9 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useChatStore } from '../lib/store/useChatStore';
 import { playLoudspeakerChime } from '../lib/utils/audioChime';
+import { isColorDark } from '../lib/utils';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
-import { Megaphone, Music, Volume2, Flame, Heart, Sparkles, X } from 'lucide-react';
+import { Megaphone, Music, X } from 'lucide-react';
 
 const seenSplashBroadcastIds = new Set<string>();
 
@@ -134,21 +135,21 @@ export const LoudspeakerLiveBanner: React.FC<{ inChatRoomOnly?: boolean }> = ({ 
     if (!inChatRoomOnly) return null;
 
     return (
-      <div className="w-full px-3 sm:px-5 py-2.5 bg-zinc-900/90 dark:bg-zinc-900/95 border-b border-zinc-800 text-white flex items-center justify-between gap-3 transition-all shrink-0">
+      <div className="w-full px-3 sm:px-5 py-2.5 bg-[var(--surface-card)] border-b border-[var(--border-hairline)] text-[var(--text-ink)] flex items-center justify-between gap-3 transition-colors shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
-            <Megaphone className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[12px] bg-[#8ed462]/15 text-[var(--text-ink)] border border-[#8ed462]/40 flex items-center justify-center shrink-0">
+            <Megaphone className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-xs sm:text-sm font-bold text-white leading-tight">
+              <span className="text-xs sm:text-sm font-medium text-[var(--text-ink)] leading-tight">
                 Megaphone
               </span>
-              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/25">
+              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[var(--surface-sandstone)] text-[var(--text-muted)] border border-[var(--border-hairline)]">
                 Visible to everyone
               </span>
             </div>
-            <p className="text-[11px] sm:text-xs text-zinc-400 truncate mt-0.5">
+            <p className="text-[11px] sm:text-xs text-[var(--text-muted)] truncate mt-0.5 font-normal">
               Book a short announcement for the chat room.
             </p>
           </div>
@@ -157,7 +158,7 @@ export const LoudspeakerLiveBanner: React.FC<{ inChatRoomOnly?: boolean }> = ({ 
         <button
           type="button"
           onClick={() => setShowLoudspeakerModal(true)}
-          className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer shrink-0"
+          className="btn-pill-grass px-4 py-1.5 text-xs shrink-0 cursor-pointer"
         >
           Book
         </button>
@@ -166,10 +167,23 @@ export const LoudspeakerLiveBanner: React.FC<{ inChatRoomOnly?: boolean }> = ({ 
   }
 
   const themeHex = currentBroadcast?.theme_color || '#701a31';
+  const darkBannerBg = isColorDark(themeHex);
+  const bannerInkClass = darkBannerBg ? 'text-white' : 'text-[#2c2e2a]';
+  const softPillClass = darkBannerBg
+    ? 'bg-white/15 hover:bg-white/25 text-white'
+    : 'bg-black/[0.08] hover:bg-black/[0.14] text-[#2c2e2a]';
+  const softSurfaceClass = darkBannerBg ? 'bg-white/12 text-white' : 'bg-black/[0.07] text-[#2c2e2a]';
+
+  const reactions = [
+    { key: 'fire' as const, emoji: '🔥', title: 'Send Fire Reaction' },
+    { key: 'heart' as const, emoji: '❤️', title: 'Send Heart Reaction' },
+    { key: 'clap' as const, emoji: '👏', title: 'Send Clap Reaction' },
+    { key: 'horn' as const, emoji: '📢', title: 'Send Megaphone Reaction' },
+  ];
 
   return (
     <>
-      {/* ── 1. Splash Megaphone Entrance Indicator (blurred backdrop for 3s emphasis, then fades out smoothly) ── */}
+      {/* ── 1. Splash Megaphone Entrance Indicator ── */}
       {showSplashAnimation && (
         <div
           className={`fixed inset-0 z-50 bg-black/10 flex flex-col items-center justify-center pointer-events-none transition-all ${
@@ -193,99 +207,86 @@ export const LoudspeakerLiveBanner: React.FC<{ inChatRoomOnly?: boolean }> = ({ 
         </div>
       )}
 
-      {/* ── 2. Top Live Loudspeaker Banner (in active chatrooms & platform) ─────── */}
+      {/* ── 2. Top Live Loudspeaker Banner ─────── */}
       <div className="w-full relative z-30 animate-in slide-in-from-top duration-300">
         <div
           style={{ backgroundColor: themeHex }}
-          className="w-full px-3 sm:px-5 py-2.5 sm:py-3 text-white border-b border-black/30 shadow-[0_4px_12px_rgba(0,0,0,0.25)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 transition-colors duration-300"
+          className={`w-full px-3 sm:px-6 py-3 sm:py-3.5 ${bannerInkClass} transition-colors duration-300`}
         >
-          {/* Left: Indicator, Department Tag, Message, Song */}
-          <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-                <span className="inline-flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider bg-black/40 px-2 py-0.5 rounded-full border border-white/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping inline-block" />
-                  Live
-                </span>
-                <span className="text-[10px] sm:text-[11px] font-bold opacity-90 truncate">
-                  {currentBroadcast?.department} • @{currentBroadcast?.author_alias}
-                </span>
-                {currentBroadcast?.song_title && (
-                  <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold bg-white/20 px-2 py-0.5 rounded-md border border-white/10">
-                    <Music className="w-2.5 h-2.5" />
-                    {currentBroadcast.song_title} {currentBroadcast.song_artist ? `• ${currentBroadcast.song_artist}` : ''}
-                  </span>
-                )}
+          <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-5">
+            {/* Left: Megaphone Icon + Hierarchy (Meta Eyebrow -> Emphasized Message) */}
+            <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+              <div className={`hidden sm:flex w-10 h-10 rounded-full items-center justify-center shrink-0 ${softSurfaceClass}`}>
+                <Megaphone className="w-4 h-4" />
               </div>
 
-              <p className="text-xs sm:text-sm font-bold leading-snug line-clamp-2 drop-shadow-xs">
-                "{currentBroadcast?.message}"
-              </p>
-            </div>
-          </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                {/* Secondary Meta Row */}
+                <div className="flex flex-wrap items-center gap-2 text-[11px] leading-none">
+                  <span className={`inline-flex items-center gap-1.5 font-semibold uppercase tracking-widest px-2 py-0.5 rounded-full ${softSurfaceClass}`}>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff705d] animate-ping inline-block" />
+                    Live
+                  </span>
+                  <span className="font-medium opacity-80 truncate">
+                    {currentBroadcast?.department} · @{currentBroadcast?.author_alias}
+                  </span>
+                  {currentBroadcast?.song_title && (
+                    <span className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full ${softSurfaceClass}`}>
+                      <Music className="w-2.5 h-2.5 shrink-0" />
+                      <span className="truncate max-w-[180px]">
+                        {currentBroadcast.song_title}
+                        {currentBroadcast.song_artist ? ` · ${currentBroadcast.song_artist}` : ''}
+                      </span>
+                    </span>
+                  )}
+                </div>
 
-          {/* Right: Live Reactions, Timer, and Dismiss */}
-          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-            {/* Reaction Buttons */}
-            <div className="flex items-center gap-1 bg-black/30 p-1 rounded-xl border border-white/20 shadow-2xs">
-              <button
-                type="button"
-                onClick={() => reactToLoudspeaker('fire')}
-                className="px-2 py-1 bg-white/10 hover:bg-white/20 active:scale-90 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
-                title="Send Fire Reaction"
-              >
-                <span>🔥</span>
-                <span>{currentBroadcast?.reaction_counts?.fire || 0}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => reactToLoudspeaker('heart')}
-                className="px-2 py-1 bg-white/10 hover:bg-white/20 active:scale-90 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
-                title="Send Heart Reaction"
-              >
-                <span>❤️</span>
-                <span>{currentBroadcast?.reaction_counts?.heart || 0}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => reactToLoudspeaker('clap')}
-                className="px-2 py-1 bg-white/10 hover:bg-white/20 active:scale-90 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
-                title="Send Clap Reaction"
-              >
-                <span>👏</span>
-                <span>{currentBroadcast?.reaction_counts?.clap || 0}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => reactToLoudspeaker('horn')}
-                className="px-2 py-1 bg-white/10 hover:bg-white/20 active:scale-90 text-[11px] font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
-                title="Send Megaphone Reaction"
-              >
-                <span>📢</span>
-                <span>{currentBroadcast?.reaction_counts?.horn || 0}</span>
-              </button>
+                {/* Primary Emphasized Broadcast Message */}
+                <p className="text-[15px] sm:text-[17px] font-semibold leading-snug tracking-tight line-clamp-2">
+                  {currentBroadcast?.message}
+                </p>
+              </div>
             </div>
 
-            {/* Countdown Badge */}
-            <div className="px-2.5 py-1 bg-black/40 rounded-xl border border-white/20 text-[11px] font-bold tracking-wider flex items-center gap-1 shadow-2xs font-mono">
-              <span>00:{secondsRemaining.toString().padStart(2, '0')}</span>
-            </div>
+            {/* Right: Emphasized Borderless Reactions + Countdown + Dismiss */}
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              <div className={`flex items-center gap-0.5 px-1.5 py-1 rounded-full ${softSurfaceClass}`}>
+                {reactions.map((r) => (
+                  <button
+                    key={r.key}
+                    type="button"
+                    onClick={() => reactToLoudspeaker(r.key)}
+                    className={`px-2.5 py-1 rounded-full transition-transform active:scale-90 hover:scale-105 flex items-center gap-1.5 cursor-pointer ${
+                      darkBannerBg ? 'hover:bg-white/15' : 'hover:bg-black/10'
+                    }`}
+                    title={r.title}
+                  >
+                    <span className="text-base sm:text-[17px] leading-none">{r.emoji}</span>
+                    <span className="text-xs font-semibold tabular-nums leading-none">
+                      {currentBroadcast?.reaction_counts?.[r.key] || 0}
+                    </span>
+                  </button>
+                ))}
+              </div>
 
-            {/* Close / Dismiss */}
-            <button
-              type="button"
-              onClick={() => {
-                if (currentBroadcast) setDismissedId(currentBroadcast.id);
-              }}
-              className="p-1.5 rounded-lg bg-black/20 hover:bg-black/50 text-white/80 hover:text-white transition-all cursor-pointer"
-              aria-label="Dismiss banner"
-              title="Dismiss for this broadcast"
-            >
-              <X className="w-3.5 h-3.5 stroke-[2.5]" />
-            </button>
+              {/* Countdown */}
+              <div className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold tracking-wider font-mono tabular-nums ${softSurfaceClass}`}>
+                00:{secondsRemaining.toString().padStart(2, '0')}
+              </div>
+
+              {/* Dismiss */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (currentBroadcast) setDismissedId(currentBroadcast.id);
+                }}
+                className={`p-1.5 rounded-full transition-colors cursor-pointer ${softPillClass}`}
+                aria-label="Dismiss banner"
+                title="Dismiss for this broadcast"
+              >
+                <X className="w-4 h-4 stroke-[2.2]" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -309,7 +310,7 @@ export const LoudspeakerLiveBanner: React.FC<{ inChatRoomOnly?: boolean }> = ({ 
                 style={{ left: `${randomLeft}%` }}
                 className="absolute bottom-20 text-2xl sm:text-3xl animate-in fade-in slide-in-from-bottom-12 duration-1000 -translate-y-24 opacity-0 transition-opacity"
               >
-                <div className="p-2 rounded-full bg-white/90 dark:bg-zinc-800/90 border-2 border-black dark:border-white/20 shadow-md transform -rotate-6 scale-110">
+                <div className="p-2 rounded-full bg-[var(--surface-card)] transform -rotate-6 scale-110">
                   {emojiChar}
                 </div>
               </div>

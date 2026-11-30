@@ -498,7 +498,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
           particleCount: 100,
           spread: 80,
           origin: { y: 0.5 },
-          colors: ['#ffc900', '#701a31', '#00e599', '#ff90e8', '#ffffff'],
+          colors: ['#f5e211', '#701a31', '#8ed462', '#ff705d', '#2ba0ff'],
         });
       } catch (e) {}
     }
@@ -626,7 +626,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
               particleCount: 120,
               spread: 90,
               origin: { y: 0.5 },
-              colors: ['#ffc900', '#dc341e', '#00e599', '#ff90e8', '#ffffff'],
+              colors: ['#f5e211', '#701a31', '#8ed462', '#ff705d', '#2ba0ff'],
             });
           } catch (e) {}
           break;
@@ -770,7 +770,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 particleCount: 120,
                 spread: 90,
                 origin: { y: 0.5 },
-                colors: ['#ffc900', '#dc341e', '#00e599', '#ff90e8', '#ffffff'],
+                colors: ['#f5e211', '#701a31', '#8ed462', '#ff705d', '#2ba0ff'],
               });
             } catch (e) {}
 
@@ -1309,22 +1309,25 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div
+      data-theme={isDarkMode ? 'dark' : undefined}
+      className={`fixed inset-0 z-50 flex flex-col justify-end bg-black/55 animate-in fade-in duration-200 ${isDarkMode ? 'dark' : ''}`}
+    >
       {/* Bottom Sheet Modal Container */}
       <div
-        className="w-full max-w-2xl mx-auto rounded-t-3xl border-t-3 border-x-3 border-black shadow-[0px_-8px_24px_rgba(0,0,0,0.3)] flex flex-col max-h-[92dvh] sm:max-h-[88vh] h-[92dvh] sm:h-auto overflow-hidden relative animate-in slide-in-from-bottom duration-300 bg-[#f4f4f0] text-black"
+        className="w-full max-w-2xl mx-auto rounded-t-[28px] border-t border-x border-[var(--border-hairline)] flex flex-col max-h-[92dvh] sm:max-h-[88vh] h-[92dvh] sm:h-auto overflow-hidden relative animate-in slide-in-from-bottom duration-300 bg-[var(--surface-canvas)] text-[var(--text-ink)]"
       >
         {/* Modal Top Header Bar */}
-        <div className="px-4 sm:px-6 py-3.5 border-b-2 border-black flex items-center justify-between bg-[#ffc900] text-black shrink-0">
+        <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between bg-[#f5e211] text-[#2c2e2a] shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-black text-[#ffc900] flex items-center justify-center border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-              <Gamepad2 className="w-5 h-5 stroke-[2.5]" />
+            <div className="w-9 h-9 rounded-full bg-[#2c2e2a] text-[#f5e211] flex items-center justify-center">
+              <Gamepad2 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base sm:text-lg font-black tracking-tight leading-tight text-black">
+              <h3 className="text-base sm:text-lg font-medium tracking-tight leading-tight text-[#2c2e2a]">
                 Games &amp; Icebreakers
               </h3>
-              <p className="text-[11px] font-black text-black/85">
+              <p className="text-[11px] font-medium text-[#2c2e2a]/80">
                 Playing with {partner.username}
               </p>
             </div>
@@ -1335,7 +1338,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
               <button
                 type="button"
                 onClick={handleLeaveGame}
-                className="px-3 py-1.5 text-xs font-black bg-white hover:bg-red-500 hover:text-white text-black rounded-xl border-2 border-black transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer flex items-center gap-1"
+                className="px-3.5 py-1.5 text-xs font-medium bg-[#fffdf6] hover:bg-[#b42318] hover:text-white text-[#2c2e2a] rounded-full border border-[#2c2e2a]/20 transition-colors cursor-pointer flex items-center gap-1"
                 title="Leave this game for both players"
               >
                 <span>Leave Game</span>
@@ -1344,26 +1347,27 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
             <button
               type="button"
               onClick={handleClose}
-              className="w-9 h-9 rounded-full bg-white hover:bg-black hover:text-white text-black border-2 border-black flex items-center justify-center transition-transform hover:scale-105 active:scale-95 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] cursor-pointer"
+              className="w-9 h-9 rounded-full bg-[#fffdf6] hover:bg-[#2c2e2a] hover:text-[#fffdf6] text-[#2c2e2a] border border-[#2c2e2a]/20 flex items-center justify-center transition-colors cursor-pointer"
               title="Close Games Drawer"
+              aria-label="Close Games Drawer"
             >
-              <X className="w-4 h-4 stroke-[3]" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Scrollable Game Canvas Area */}
-        <div className="p-3 sm:p-6 overflow-y-auto flex-1 flex flex-col items-center justify-start w-full min-h-0">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 flex flex-col items-center justify-start w-full min-h-0">
 
           {/* ═══════════════════════════════════════════════════════════════════
               VIEW: GAME SELECTION MENU
              ═══════════════════════════════════════════════════════════════════ */}
           {activeGame === 'menu' && (
-            <div className="w-full space-y-3 sm:space-y-4 max-w-lg mx-auto py-1 sm:py-2 pb-6">
-              <div className="text-center space-y-1 bg-white p-3 sm:p-3.5 rounded-2xl border-2 border-black shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
-                <h4 className="text-lg sm:text-xl font-black text-black tracking-tight">Choose a Game to Invite</h4>
-                <p className="text-xs font-bold text-black leading-relaxed">
-                  Select a mini-game below to send an interactive invitation to <span className="underline decoration-2 decoration-[#ffc900]">{partner.username}</span> in chat!
+            <div className="w-full space-y-4 max-w-lg mx-auto py-1 sm:py-2 pb-6">
+              <div className="text-center space-y-1 bg-[var(--surface-card)] p-4 rounded-[20px] border border-[var(--border-hairline)]">
+                <h4 className="text-lg sm:text-xl font-medium text-[var(--text-ink)] tracking-tight">Choose a Game to Invite</h4>
+                <p className="text-xs font-normal text-[var(--text-muted)] leading-relaxed">
+                  Select a mini-game below to send an interactive invitation to <span className="underline decoration-2 decoration-[#8ed462] text-[var(--text-ink)]">{partner.username}</span> in chat!
                 </p>
               </div>
 
@@ -1372,31 +1376,31 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSendGameInvite('redgreenflag')}
-                  className="p-3 sm:p-4 bg-white hover:bg-[#fff0f3] border-2 border-black rounded-2xl flex flex-col items-start justify-between gap-2.5 sm:gap-3 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] sm:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all text-left group cursor-pointer"
+                  className="p-4 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] flex flex-col items-start justify-between gap-3 transition-colors text-left group cursor-pointer"
                 >
                   <div className="flex items-center justify-between w-full">
-                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-[#dc341e] to-[#00e599] text-white flex items-center justify-center border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">
-                      <Flag className="w-4.5 h-4.5 sm:w-5 sm:h-5 stroke-[2.5]" />
+                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#ff705d] text-[#2c2e2a] flex items-center justify-center group-hover:scale-105 transition-transform">
+                      <Flag className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
                     </div>
-                    <span className="text-[10px] font-black uppercase px-2 py-0.5 bg-[#ff90e8] text-black border border-black rounded-full shadow-2xs">
+                    <span className="text-[10px] font-medium uppercase px-2.5 py-0.5 bg-[#ff705d]/25 text-[var(--text-ink)] border border-[#ff705d]/50 rounded-full">
                       10s Vibe Check
                     </span>
                   </div>
 
                   <div className="w-full space-y-1">
-                    <h5 className="text-sm sm:text-base font-black text-black leading-snug">
+                    <h5 className="text-sm sm:text-base font-medium text-[var(--text-ink)] leading-snug">
                       Red Flag or Green Flag?
                     </h5>
-                    <p className="text-xs text-black font-semibold leading-relaxed">
+                    <p className="text-xs text-[var(--text-muted)] font-normal leading-relaxed">
                       10-second rapid dating &amp; campus dilemma vibe check with instant compatibility stats.
                     </p>
                   </div>
 
-                  <div className="pt-2 border-t-2 border-black/10 flex items-center justify-between w-full">
-                    <span className="text-[11px] font-black px-2.5 py-1 bg-[#ffc900] text-black rounded-xl border border-black shadow-xs group-hover:bg-black group-hover:text-white transition-colors">
+                  <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between w-full">
+                    <span className="text-[11px] font-medium px-3 py-1 bg-[#8ed462] text-[#2c2e2a] rounded-full">
                       Send Invitation 🚀
                     </span>
-                    <span className="text-sm font-black">🚩🟢</span>
+                    <span className="text-sm font-medium">🚩🟢</span>
                   </div>
                 </button>
 
@@ -1404,34 +1408,34 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSendGameInvite('connect4')}
-                  className="p-4 bg-white hover:bg-[#fff3eb] border-2 border-black rounded-2xl flex flex-col items-start justify-between gap-3 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all text-left group cursor-pointer"
+                  className="p-4 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] flex flex-col items-start justify-between gap-3 transition-colors text-left group cursor-pointer"
                 >
                   <div className="flex items-center justify-between w-full">
-                    <div className="w-11 h-11 rounded-2xl bg-[#dc341e] text-white flex items-center justify-center border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">
+                    <div className="w-11 h-11 rounded-full bg-[#2ba0ff] text-[#2c2e2a] flex items-center justify-center group-hover:scale-105 transition-transform">
                       <div className="flex gap-0.5">
-                        <span className="w-3 h-3 rounded-full bg-white border border-black" />
-                        <span className="w-3 h-3 rounded-full bg-amber-300 border border-black" />
+                        <span className="w-3 h-3 rounded-full bg-[#fffdf6] border border-[#2c2e2a]/30" />
+                        <span className="w-3 h-3 rounded-full bg-[#f5e211] border border-[#2c2e2a]/30" />
                       </div>
                     </div>
-                    <span className="text-[10px] font-black uppercase px-2 py-0.5 bg-[#ffc900] text-black border border-black rounded-full shadow-2xs">
+                    <span className="text-[10px] font-medium uppercase px-2.5 py-0.5 bg-[#f5e211] text-[#2c2e2a] rounded-full">
                       Classic 4-in-Row
                     </span>
                   </div>
 
                   <div className="w-full space-y-1">
-                    <h5 className="text-sm sm:text-base font-black text-black leading-snug">
+                    <h5 className="text-sm sm:text-base font-medium text-[var(--text-ink)] leading-snug">
                       Connect 4 in a Row
                     </h5>
-                    <p className="text-xs text-black font-semibold leading-relaxed">
+                    <p className="text-xs text-[var(--text-muted)] font-normal leading-relaxed">
                       Classic 7x6 tactical board game. Connect 4 discs to defeat your partner.
                     </p>
                   </div>
 
-                  <div className="pt-2 border-t-2 border-black/10 flex items-center justify-between w-full">
-                    <span className="text-[11px] font-black px-2.5 py-1 bg-[#ffc900] text-black rounded-xl border border-black shadow-xs group-hover:bg-black group-hover:text-white transition-colors">
+                  <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between w-full">
+                    <span className="text-[11px] font-medium px-3 py-1 bg-[#8ed462] text-[#2c2e2a] rounded-full">
                       Send Invitation 🚀
                     </span>
-                    <span className="text-sm font-black">🔴🟡</span>
+                    <span className="text-sm font-medium">🔴🟡</span>
                   </div>
                 </button>
 
@@ -1439,31 +1443,31 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSendGameInvite('tictactoe')}
-                  className="p-4 bg-white hover:bg-[#fff9e6] border-2 border-black rounded-2xl flex flex-col items-start justify-between gap-3 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all text-left group cursor-pointer"
+                  className="p-4 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] flex flex-col items-start justify-between gap-3 transition-colors text-left group cursor-pointer"
                 >
                   <div className="flex items-center justify-between w-full">
-                    <div className="w-11 h-11 rounded-2xl bg-[#ffc900] text-black flex items-center justify-center border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform font-black text-lg">
+                    <div className="w-11 h-11 rounded-full bg-[#f5e211] text-[#2c2e2a] flex items-center justify-center group-hover:scale-105 transition-transform font-medium text-base">
                       ✕ ◯
                     </div>
-                    <span className="text-[10px] font-black uppercase px-2 py-0.5 bg-[#00e599] text-black border border-black rounded-full shadow-2xs">
+                    <span className="text-[10px] font-medium uppercase px-2.5 py-0.5 bg-[#8ed462] text-[#2c2e2a] rounded-full">
                       15s Quick Duel
                     </span>
                   </div>
 
                   <div className="w-full space-y-1">
-                    <h5 className="text-sm sm:text-base font-black text-black leading-snug">
+                    <h5 className="text-sm sm:text-base font-medium text-[var(--text-ink)] leading-snug">
                       Tic-Tac-Toe
                     </h5>
-                    <p className="text-xs text-black font-semibold leading-relaxed">
+                    <p className="text-xs text-[var(--text-muted)] font-normal leading-relaxed">
                       Quick 3x3 match to settle campus debates in 15 seconds.
                     </p>
                   </div>
 
-                  <div className="pt-2 border-t-2 border-black/10 flex items-center justify-between w-full">
-                    <span className="text-[11px] font-black px-2.5 py-1 bg-[#ffc900] text-black rounded-xl border border-black shadow-xs group-hover:bg-black group-hover:text-white transition-colors">
+                  <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between w-full">
+                    <span className="text-[11px] font-medium px-3 py-1 bg-[#8ed462] text-[#2c2e2a] rounded-full">
                       Send Invitation 🚀
                     </span>
-                    <span className="text-sm font-black">✕◯</span>
+                    <span className="text-sm font-medium">✕◯</span>
                   </div>
                 </button>
 
@@ -1471,31 +1475,31 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSendGameInvite('rockpaperscissors')}
-                  className="p-4 bg-white hover:bg-[#ffeaf8] border-2 border-black rounded-2xl flex flex-col items-start justify-between gap-3 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all text-left group cursor-pointer"
+                  className="p-4 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] flex flex-col items-start justify-between gap-3 transition-colors text-left group cursor-pointer"
                 >
                   <div className="flex items-center justify-between w-full">
-                    <div className="w-11 h-11 rounded-2xl bg-[#ff90e8] text-black flex items-center justify-center border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform text-xl">
+                    <div className="w-11 h-11 rounded-full bg-[#701a31] text-white flex items-center justify-center group-hover:scale-105 transition-transform text-xl">
                       ✌️
                     </div>
-                    <span className="text-[10px] font-black uppercase px-2 py-0.5 bg-[#ff90e8] text-black border border-black rounded-full shadow-2xs">
+                    <span className="text-[10px] font-medium uppercase px-2.5 py-0.5 bg-[#701a31]/15 text-[#701a31] dark:text-[var(--accent-maroon-ink)] rounded-full">
                       Best of 5
                     </span>
                   </div>
 
                   <div className="w-full space-y-1">
-                    <h5 className="text-sm sm:text-base font-black text-black leading-snug">
+                    <h5 className="text-sm sm:text-base font-medium text-[var(--text-ink)] leading-snug">
                       Rock Paper Scissors
                     </h5>
-                    <p className="text-xs text-black font-semibold leading-relaxed">
+                    <p className="text-xs text-[var(--text-muted)] font-normal leading-relaxed">
                       First to 3 wins (Best of 5 series). Rapid shootout series with live score tracker.
                     </p>
                   </div>
 
-                  <div className="pt-2 border-t-2 border-black/10 flex items-center justify-between w-full">
-                    <span className="text-[11px] font-black px-2.5 py-1 bg-[#ffc900] text-black rounded-xl border border-black shadow-xs group-hover:bg-black group-hover:text-white transition-colors">
+                  <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between w-full">
+                    <span className="text-[11px] font-medium px-3 py-1 bg-[#8ed462] text-[#2c2e2a] rounded-full">
                       Send Invitation 🚀
                     </span>
-                    <span className="text-sm font-black">✊✋✌️</span>
+                    <span className="text-sm font-medium">✊✋✌️</span>
                   </div>
                 </button>
               </div>
@@ -1506,7 +1510,6 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
               VIEW: RED FLAG OR GREEN FLAG (Game Play or Smart Feedback Report)
              ═══════════════════════════════════════════════════════════════════ */}
           {(activeGame === 'redgreenflag' || activeGame === 'wouldyourather') && (() => {
-            // If the 7 questions are finished, render the Smart Feedback conclusion screen!
             if (flagIsFinished) {
               const feedback = computeFlagSmartFeedback(flagHistory, currentUser.username, partner.username);
 
@@ -1532,10 +1535,10 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                             setFlagFeedbackStep(tab.id);
                           }}
                           aria-label={`Jump to ${tab.label}`}
-                          className="flex-1 h-1.5 bg-black/15 rounded-full overflow-hidden relative cursor-pointer"
+                          className="flex-1 h-1.5 bg-[var(--border-hairline)] rounded-full overflow-hidden relative cursor-pointer"
                         >
                           {isPast ? (
-                            <div className="w-full h-full bg-black rounded-full" />
+                            <div className="w-full h-full bg-[#8ed462] rounded-full" />
                           ) : isCurrent ? (
                             <motion.div
                               key={`progress-${tab.id}-${isAutoPlayingFeedback}`}
@@ -1545,7 +1548,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                                 duration: isAutoPlayingFeedback ? (tab.id === 0 ? 4.2 : 4.0) : 0,
                                 ease: 'linear',
                               }}
-                              className="h-full bg-black rounded-full"
+                              className="h-full bg-[#8ed462] rounded-full"
                             />
                           ) : null}
                         </button>
@@ -1553,7 +1556,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                     })}
                   </div>
 
-                  {/* Divided Smart Feedback Content with Short Fade-in / Fade-out */}
+                  {/* Divided Smart Feedback Content */}
                   <div className="min-h-[290px] flex flex-col justify-center">
                     <AnimatePresence mode="wait">
                       {flagFeedbackStep === 0 && (
@@ -1566,24 +1569,23 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                           className="space-y-3"
                         >
                           {/* Top Trophy & Synergy Archetype Card */}
-                          <div className="p-5 bg-gradient-to-br from-[#ffc900] via-[#ffe3e8] to-[#00e599]/30 border-3 border-black rounded-3xl shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] text-center relative overflow-hidden">
-
-                            <h3 className="text-2xl sm:text-3xl font-black text-black tracking-tight leading-tight">
+                          <div className="p-5 bg-[#f5e211] border border-[#2c2e2a]/20 rounded-[28px] text-center relative overflow-hidden text-[#2c2e2a]">
+                            <h3 className="text-2xl sm:text-3xl font-medium text-[#2c2e2a] tracking-tight leading-tight">
                               {feedback.archetypeTitle}
                             </h3>
 
                             <div className="my-3 flex items-center justify-center gap-3">
-                              <div className="px-3.5 py-1.5 bg-white border-2 border-black rounded-2xl shadow-xs">
-                                <span className="text-2xl sm:text-3xl font-black text-[#dc341e]">
+                              <div className="px-4 py-1.5 bg-[#fffdf6] border border-[#2c2e2a]/20 rounded-[20px]">
+                                <span className="text-2xl sm:text-3xl font-medium text-[#701a31]">
                                   {feedback.matchCount} / {feedback.totalQuestions}
                                 </span>
-                                <span className="block text-[10px] font-black uppercase text-gray-600">
+                                <span className="block text-[10px] font-medium uppercase text-[#5b5d59]">
                                   Matched Flags
                                 </span>
                               </div>
                             </div>
 
-                            <p className="text-xs sm:text-sm font-bold text-gray-800 leading-relaxed px-2 bg-white/70 p-3 rounded-2xl border border-black/20">
+                            <p className="text-xs sm:text-sm font-normal text-[#2c2e2a] leading-relaxed bg-[#fffdf6]/85 p-3.5 rounded-[20px] border border-[#2c2e2a]/15">
                               {feedback.archetypeDescription}
                             </p>
                           </div>
@@ -1600,37 +1602,37 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                           className="grid grid-cols-1 sm:grid-cols-2 gap-3"
                         >
                           {/* Mutual Dealbreaker Card */}
-                          <div className="p-4 bg-[#ffe3e8] border-2 border-black rounded-2xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between min-h-[140px]">
+                          <div className="p-4 bg-[#ff705d]/20 border border-[#ff705d]/50 rounded-[20px] flex flex-col justify-between min-h-[140px]">
                             <div>
-                              <div className="flex items-center gap-1.5 text-xs font-black text-[#dc341e] mb-1.5">
-                                <Flag className="w-3.5 h-3.5 fill-[#dc341e]" />
+                              <div className="flex items-center gap-1.5 text-xs font-medium text-[#701a31] dark:text-[#ff705d] mb-1.5">
+                                <Flag className="w-3.5 h-3.5 fill-current" />
                                 <span>Mutual Dealbreaker</span>
                               </div>
-                              <p className="text-xs sm:text-sm font-extrabold text-black leading-snug">
+                              <p className="text-xs sm:text-sm font-medium text-[var(--text-ink)] leading-snug">
                                 {feedback.biggestRedFlagAlliance
                                   ? `"${feedback.biggestRedFlagAlliance}"`
                                   : "No mutual red flags — you both kept an open mind!"}
                               </p>
                             </div>
-                            <span className="text-[10px] font-black text-gray-600 mt-3 pt-2 border-t border-black/10 block">
+                            <span className="text-[10px] font-medium text-[var(--text-muted)] mt-3 pt-2 border-t border-[var(--border-hairline)] block">
                               {feedback.biggestRedFlagAlliance ? "🚩 Both waved Red Flag" : "✨ High tolerance"}
                             </span>
                           </div>
 
                           {/* Shared Green Flag Card */}
-                          <div className="p-4 bg-[#e6fcf5] border-2 border-black rounded-2xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between min-h-[140px]">
+                          <div className="p-4 bg-[#8ed462]/20 border border-[#8ed462]/50 rounded-[20px] flex flex-col justify-between min-h-[140px]">
                             <div>
-                              <div className="flex items-center gap-1.5 text-xs font-black text-[#0f5132] mb-1.5">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-[#00e599]" />
+                              <div className="flex items-center gap-1.5 text-xs font-medium text-[#2c2e2a] dark:text-[#8ed462] mb-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Shared Green Flag</span>
                               </div>
-                              <p className="text-xs sm:text-sm font-extrabold text-black leading-snug">
+                              <p className="text-xs sm:text-sm font-medium text-[var(--text-ink)] leading-snug">
                                 {feedback.biggestGreenFlagAlliance
                                   ? `"${feedback.biggestGreenFlagAlliance}"`
                                   : "No mutual green flags — strict standards all around!"}
                               </p>
                             </div>
-                            <span className="text-[10px] font-black text-gray-600 mt-3 pt-2 border-t border-black/10 block">
+                            <span className="text-[10px] font-medium text-[var(--text-muted)] mt-3 pt-2 border-t border-[var(--border-hairline)] block">
                               {feedback.biggestGreenFlagAlliance ? "🟢 Both waved Green Flag" : "⚡ Tough judges"}
                             </span>
                           </div>
@@ -1647,52 +1649,52 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                           className="space-y-3"
                         >
                           {/* Spiciest Debate Card */}
-                          <div className="p-3.5 bg-[#fff8e6] border-2 border-black rounded-2xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
-                            <div className="flex items-center gap-1.5 text-xs font-black text-amber-900 mb-1">
-                              <Flame className="w-3.5 h-3.5 text-amber-600" />
+                          <div className="p-4 bg-[#f5e211]/20 border border-[#f5e211]/60 rounded-[20px]">
+                            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink)] mb-1">
+                              <Flame className="w-3.5 h-3.5 text-[#701a31] dark:text-[#f5e211]" />
                               <span>Spiciest Campus Debate</span>
                             </div>
                             {feedback.spiciestDebate ? (
                               <div className="space-y-1.5">
-                                <p className="text-xs font-extrabold text-black">
+                                <p className="text-xs font-medium text-[var(--text-ink)]">
                                   "{feedback.spiciestDebate.scenario}"
                                 </p>
-                                <div className="flex items-center gap-2 text-[11px] font-black flex-wrap">
-                                  <span className="px-2 py-0.5 bg-white border border-black rounded-md">
+                                <div className="flex items-center gap-2 text-[11px] font-medium flex-wrap">
+                                  <span className="px-2.5 py-0.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-full">
                                     You: {feedback.spiciestDebate.myChoice}
                                   </span>
-                                  <span className="text-gray-400">vs</span>
-                                  <span className="px-2 py-0.5 bg-white border border-black rounded-md">
+                                  <span className="text-[var(--text-muted)]">vs</span>
+                                  <span className="px-2.5 py-0.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-full">
                                     {partner.username}: {feedback.spiciestDebate.partnerChoice}
                                   </span>
                                 </div>
                               </div>
                             ) : (
-                              <p className="text-xs font-extrabold text-black">
-                                Flawless harmony! You didn't have any major disagreements.
+                              <p className="text-xs font-medium text-[var(--text-ink)]">
+                                Flawless harmony! You didn&apos;t have any major disagreements.
                               </p>
                             )}
                           </div>
 
                           {/* Standards Radar Card */}
-                          <div className="p-3.5 bg-white border-2 border-black rounded-2xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] space-y-2">
-                            <div className="flex items-center justify-between text-xs font-black">
-                              <div className="flex items-center gap-1.5 text-gray-800">
-                                <Scale className="w-3.5 h-3.5 text-[#701a31]" />
+                          <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] space-y-2">
+                            <div className="flex items-center justify-between text-xs font-medium">
+                              <div className="flex items-center gap-1.5 text-[var(--text-ink)]">
+                                <Scale className="w-3.5 h-3.5 text-[#701a31] dark:text-[var(--accent-maroon-ink)]" />
                                 <span>Standards &amp; Strictness Radar</span>
                               </div>
-                              <span className="text-[10px] text-gray-500 font-bold">
+                              <span className="text-[10px] text-[var(--text-muted)] font-normal">
                                 {feedback.strictnessVerdict}
                               </span>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-2 text-[11px] font-black pt-1">
-                              <div className="p-2 bg-[#f4f4f0] border border-black rounded-xl text-center">
-                                <span className="text-gray-600 block text-[10px]">You</span>
+                            <div className="grid grid-cols-2 gap-2 text-[11px] font-medium pt-1">
+                              <div className="p-2.5 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[14px] text-center">
+                                <span className="text-[var(--text-muted)] block text-[10px]">You</span>
                                 <span>{feedback.myRedCount} 🚩 Red • {feedback.totalQuestions - feedback.myRedCount} 🟢 Green</span>
                               </div>
-                              <div className="p-2 bg-[#f4f4f0] border border-black rounded-xl text-center">
-                                <span className="text-gray-600 block text-[10px]">{partner.username}</span>
+                              <div className="p-2.5 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[14px] text-center">
+                                <span className="text-[var(--text-muted)] block text-[10px]">{partner.username}</span>
                                 <span>{feedback.partnerRedCount} 🚩 Red • {feedback.totalQuestions - feedback.partnerRedCount} 🟢 Green</span>
                               </div>
                             </div>
@@ -1709,14 +1711,13 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                           transition={{ duration: 0.25, ease: 'easeInOut' }}
                           className="space-y-2"
                         >
-                          {/* Scrollable Questions Breakdown */}
                           {flagHistory.length > 0 ? (
-                            <div className="p-3.5 bg-white border-2 border-black rounded-2xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] space-y-2">
+                            <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] space-y-2">
                               <div className="flex items-center justify-between">
-                                <span className="text-xs font-black text-black">
+                                <span className="text-xs font-medium text-[var(--text-ink)]">
                                   Full Round Breakdown ({flagHistory.length} Scenarios):
                                 </span>
-                                <span className="text-[10px] font-black px-2 py-0.5 bg-[#00e599]/20 text-[#0f5132] rounded-full border border-black/20">
+                                <span className="text-[10px] font-medium px-2.5 py-0.5 bg-[#8ed462]/25 text-[var(--text-ink)] rounded-full border border-[#8ed462]/50">
                                   {feedback.matchCount} Matches
                                 </span>
                               </div>
@@ -1724,21 +1725,21 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                                 {flagHistory.map((item, idx) => (
                                   <div
                                     key={idx}
-                                    className={`p-2 rounded-xl border border-black/30 flex items-center justify-between gap-2 text-[11px] font-bold ${
-                                      item.isMatch ? 'bg-emerald-50/60' : 'bg-rose-50/60'
+                                    className={`p-2 rounded-[14px] border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[11px] font-medium ${
+                                      item.isMatch ? 'bg-[#8ed462]/15' : 'bg-[#ff705d]/15'
                                     }`}
                                   >
-                                    <span className="line-clamp-1 flex-1 text-gray-900">
-                                      <strong className="text-black font-black">Q{idx + 1}:</strong> {item.question.scenario}
+                                    <span className="line-clamp-1 flex-1 text-[var(--text-ink)]">
+                                      <strong className="font-medium">Q{idx + 1}:</strong> {item.question.scenario}
                                     </span>
-                                    <div className="flex items-center gap-1 shrink-0 text-[10px] font-black">
-                                      <span className={`px-1.5 py-0.5 rounded border border-black/20 ${
-                                        item.myChoice === 'RED' ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'
+                                    <div className="flex items-center gap-1 shrink-0 text-[10px] font-medium">
+                                      <span className={`px-2 py-0.5 rounded-full border border-[var(--border-hairline)] ${
+                                        item.myChoice === 'RED' ? 'bg-[#ff705d]/30 text-[var(--text-ink)]' : 'bg-[#8ed462]/30 text-[var(--text-ink)]'
                                       }`}>
                                         You: {item.myChoice === 'RED' ? '🚩' : '🟢'}
                                       </span>
-                                      <span className={`px-1.5 py-0.5 rounded border border-black/20 ${
-                                        item.partnerChoice === 'RED' ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'
+                                      <span className={`px-2 py-0.5 rounded-full border border-[var(--border-hairline)] ${
+                                        item.partnerChoice === 'RED' ? 'bg-[#ff705d]/30 text-[var(--text-ink)]' : 'bg-[#8ed462]/30 text-[var(--text-ink)]'
                                       }`}>
                                         {item.partnerChoice === 'RED' ? '🚩' : '🟢'}
                                       </span>
@@ -1748,7 +1749,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                               </div>
                             </div>
                           ) : (
-                            <div className="p-4 bg-white border-2 border-black rounded-2xl text-center text-xs font-bold text-gray-600">
+                            <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] text-center text-xs font-medium text-[var(--text-muted)]">
                               No history recorded for this round.
                             </div>
                           )}
@@ -1765,17 +1766,16 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                         setFlagFeedbackStep((prev) => Math.max(0, prev - 1));
                       }}
                       disabled={flagFeedbackStep === 0}
-                      className={`py-2 px-3 rounded-xl border-2 border-black font-black text-xs flex items-center gap-1 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] transition-all cursor-pointer ${
+                      className={`py-2 px-3.5 rounded-full border border-[var(--border-hairline)] font-medium text-xs flex items-center gap-1 transition-colors cursor-pointer ${
                         flagFeedbackStep === 0
-                          ? 'opacity-35 cursor-not-allowed bg-gray-100 text-gray-400 border-gray-300 shadow-none'
-                          : 'bg-white hover:bg-gray-100 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none text-black'
+                          ? 'opacity-35 cursor-not-allowed bg-[var(--surface-sandstone)] text-[var(--text-muted)]'
+                          : 'bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)]'
                       }`}
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                       <span>Back</span>
                     </button>
 
-                    {/* Auto-Play / Pause / Replay Controls Button */}
                     <button
                       type="button"
                       onClick={() => {
@@ -1786,21 +1786,21 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                           setIsAutoPlayingFeedback((prev) => !prev);
                         }
                       }}
-                      className="py-1.5 px-3 bg-white hover:bg-gray-50 border-2 border-black rounded-xl font-black text-xs flex items-center gap-1.5 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer text-black"
+                      className="btn-pill-ghost py-1.5 px-4 text-xs flex items-center gap-1.5 cursor-pointer"
                     >
                       {flagFeedbackStep === 3 ? (
                         <>
-                          <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" />
+                          <RotateCcw className="w-3.5 h-3.5" />
                           <span>Replay Story</span>
                         </>
                       ) : isAutoPlayingFeedback ? (
                         <>
-                          <Pause className="w-3.5 h-3.5 fill-black" />
+                          <Pause className="w-3.5 h-3.5 fill-current" />
                           <span>Pause</span>
                         </>
                       ) : (
                         <>
-                          <Play className="w-3.5 h-3.5 fill-black" />
+                          <Play className="w-3.5 h-3.5 fill-current" />
                           <span>Auto Play</span>
                         </>
                       )}
@@ -1816,7 +1816,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                           setIsAutoPlayingFeedback(true);
                         }
                       }}
-                      className="py-2 px-3 bg-[#ffc900] hover:bg-[#ffb700] text-black rounded-xl border-2 border-black font-black text-xs flex items-center gap-1 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer"
+                      className="py-2 px-3.5 bg-[#f5e211] text-[#2c2e2a] rounded-full font-medium text-xs flex items-center gap-1 hover:opacity-90 transition-opacity cursor-pointer"
                     >
                       <span>{flagFeedbackStep === FEEDBACK_TABS.length - 1 ? 'Replay' : 'Next'}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -1824,21 +1824,20 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                   </div>
 
                   {/* Action Buttons Toolbar */}
-                  <div className="flex flex-col sm:flex-row items-center gap-2 pt-1 border-t border-black/10">
-                    {/* Share to chat button */}
+                  <div className="flex flex-col sm:flex-row items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
                     <button
                       type="button"
                       onClick={() => handleShareFlagFeedbackToChat(feedback)}
                       disabled={flagSharedToChat}
-                      className={`w-full sm:flex-1 py-2.5 px-3.5 rounded-2xl border-2 border-black font-black text-xs flex items-center justify-center gap-2 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer ${
+                      className={`w-full sm:flex-1 py-2.5 px-4 rounded-full font-medium text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer ${
                         flagSharedToChat
-                          ? 'bg-[#00e599] text-black opacity-90'
-                          : 'bg-[#ff90e8] hover:bg-[#ff7be3] text-black'
+                          ? 'bg-[#8ed462] text-[#2c2e2a] opacity-90'
+                          : 'btn-pill-coral'
                       }`}
                     >
                       {flagSharedToChat ? (
                         <>
-                          <Check className="w-4 h-4 stroke-[3]" />
+                          <Check className="w-4 h-4" />
                           <span>Shared to Chat Room!</span>
                         </>
                       ) : (
@@ -1849,21 +1848,19 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                       )}
                     </button>
 
-                    {/* Play another round */}
                     <button
                       type="button"
                       onClick={handleRestartFlagRound}
-                      className="w-full sm:flex-1 py-2.5 px-3.5 bg-[#ffc900] hover:bg-[#ffb700] text-black rounded-2xl border-2 border-black font-black text-xs flex items-center justify-center gap-2 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+                      className="w-full sm:flex-1 btn-pill-grass py-2.5 px-4 text-xs flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+                      <RotateCcw className="w-4 h-4" />
                       <span>Play Another Round</span>
                     </button>
 
-                    {/* Menu button */}
                     <button
                       type="button"
                       onClick={() => switchGame('menu')}
-                      className="w-full sm:w-auto py-2.5 px-3.5 bg-white hover:bg-black hover:text-white text-black rounded-2xl border-2 border-black font-black text-xs flex items-center justify-center gap-1.5 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] transition-all cursor-pointer"
+                      className="w-full sm:w-auto btn-pill-ghost py-2.5 px-4 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <span>Menu</span>
                     </button>
@@ -1880,52 +1877,44 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
             return (
               <div className="w-full max-w-md mx-auto space-y-3 sm:space-y-4 py-1 pb-6">
                 {/* Question Tracker & Stats Accumulator */}
-                <div className="flex items-center justify-between gap-2 p-2 sm:p-2.5 bg-white border-2 border-black rounded-2xl shadow-xs text-xs font-black">
+                <div className="flex items-center justify-between gap-2 p-2.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] text-xs font-medium">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="px-2 py-0.5 bg-[#701a31] text-white rounded-md">
+                    <span className="px-2.5 py-0.5 bg-[#701a31] text-white rounded-full">
                       Q{flagIndex + 1}/{flagQuestions.length}
                     </span>
-                    <span className="px-2 py-0.5 bg-[#fff8e6] text-black border border-black/30 rounded-md font-bold text-[10px] uppercase tracking-wide">
+                    <span className="px-2.5 py-0.5 bg-[var(--surface-sandstone)] text-[var(--text-ink)] border border-[var(--border-hairline)] rounded-full text-[10px] uppercase tracking-wide">
                       {currentQ.category}
                     </span>
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase border border-black/20 ${
-                      currentQ.difficulty === 'spicy'
-                        ? 'bg-rose-100 text-rose-800'
-                        : currentQ.difficulty === 'campus'
-                        ? 'bg-amber-100 text-amber-800'
-                        : currentQ.difficulty === 'deep'
-                        ? 'bg-purple-100 text-purple-800'
-                        : 'bg-emerald-100 text-emerald-800'
-                    }`}>
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-medium uppercase bg-[#f5e211]/25 text-[var(--text-ink)] border border-[#f5e211]/50">
                       {currentQ.difficulty === 'spicy' ? '🔥 Spicy' : currentQ.difficulty === 'campus' ? '🏫 Campus' : currentQ.difficulty === 'deep' ? '💭 Deep' : '⭐ Classic'}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="px-2 py-0.5 bg-[#00e599] text-black rounded-md flex items-center gap-1 border border-black shadow-2xs">
+                    <span className="px-2.5 py-0.5 bg-[#8ed462] text-[#2c2e2a] rounded-full flex items-center gap-1">
                       <span>{synergyPct}% Alignment</span>
                     </span>
-                    <span className="text-black font-extrabold text-[11px]">({flagStats.matches} matches)</span>
+                    <span className="text-[var(--text-muted)] font-normal text-[11px]">({flagStats.matches} matches)</span>
                   </div>
                 </div>
 
                 {/* 10-Second Animated Timer Bar */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs font-black text-black">
-                    <span className="flex items-center gap-1 text-[#dc341e]">
-                      <Timer className="w-3.5 h-3.5" />
-                      <span className="text-black font-black">Time Remaining</span>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-medium text-[var(--text-ink)]">
+                    <span className="flex items-center gap-1">
+                      <Timer className="w-3.5 h-3.5 text-[#ff705d]" />
+                      <span>Time Remaining</span>
                     </span>
-                    <span className={`px-2 py-0.5 rounded-full border border-black font-black ${
-                      flagTimerSeconds <= 3 ? 'bg-red-500 text-white animate-pulse' : 'bg-[#ffc900] text-black'
+                    <span className={`px-2.5 py-0.5 rounded-full font-medium ${
+                      flagTimerSeconds <= 3 ? 'bg-[var(--color-danger-fill)] text-white animate-pulse' : 'bg-[#f5e211] text-[#2c2e2a]'
                     }`}>
                       {flagTimerSeconds}s
                     </span>
                   </div>
-                  <div className="w-full h-3 bg-gray-200 border-2 border-black rounded-full overflow-hidden p-0.5">
+                  <div className="w-full h-3 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-full overflow-hidden p-0.5">
                     <div
                       className={`h-full rounded-full transition-all duration-1000 ${
-                        flagTimerSeconds <= 3 ? 'bg-red-500' : 'bg-[#00e599]'
+                        flagTimerSeconds <= 3 ? 'bg-[var(--color-danger-fill)]' : 'bg-[#8ed462]'
                       }`}
                       style={{ width: `${(flagTimerSeconds / 10) * 100}%` }}
                     />
@@ -1934,21 +1923,21 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
 
                 {/* Auto Skip Alert Notice */}
                 {flagAutoSkipNotice && (
-                  <div className="p-2.5 bg-amber-200 border-2 border-black text-black rounded-xl text-center text-xs font-black animate-bounce shadow-xs">
+                  <div className="p-2.5 bg-[#f5e211] border border-[#2c2e2a]/20 text-[#2c2e2a] rounded-[20px] text-center text-xs font-medium animate-bounce">
                     ⏳ 10 seconds expired! Moving to the next scenario...
                   </div>
                 )}
 
                 {/* Scenario Presentation Card */}
-                <div className="p-4 sm:p-6 bg-white border-2 sm:border-3 border-black rounded-2xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] sm:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] text-center relative overflow-hidden">
-                  <div className="absolute top-2 left-3 text-3xl sm:text-4xl text-black/10 select-none font-serif leading-none">“</div>
-                  <div className="absolute bottom-1 right-3 text-3xl sm:text-4xl text-black/10 select-none font-serif leading-none">”</div>
-                  
-                  <div className="relative z-10 space-y-1.5 sm:space-y-2">
-                    <p className="text-[11px] sm:text-xs font-black uppercase tracking-wider text-[#701a31]">
+                <div className="p-5 sm:p-6 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[28px] text-center relative overflow-hidden">
+                  <div className="absolute top-2 left-4 text-3xl sm:text-4xl text-[var(--text-ink)]/10 select-none font-serif leading-none">“</div>
+                  <div className="absolute bottom-1 right-4 text-3xl sm:text-4xl text-[var(--text-ink)]/10 select-none font-serif leading-none">”</div>
+
+                  <div className="relative z-10 space-y-2">
+                    <p className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-[#701a31] dark:text-[var(--accent-maroon-ink)]">
                       Is this a Red Flag or a Green Flag?
                     </p>
-                    <p className="text-sm sm:text-lg font-black text-black leading-snug px-1 sm:px-2">
+                    <p className="text-sm sm:text-lg font-medium text-[var(--text-ink)] leading-snug px-1 sm:px-2">
                       {currentQ.scenario}
                     </p>
                   </div>
@@ -1956,30 +1945,28 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
 
                 {/* Both Answered Reveal Banner */}
                 {isAnsweredBoth && (
-                  <div className={`p-3 border-2 border-black rounded-2xl text-center shadow-xs animate-in zoom-in-95 duration-200 ${
+                  <div className={`p-3.5 border border-[var(--border-hairline)] rounded-[20px] text-center animate-in zoom-in-95 duration-200 text-[#2c2e2a] ${
                     isMatch
                       ? flagMyChoice === 'RED'
-                        ? 'bg-[#ffe3e8] text-[#dc341e]'
-                        : 'bg-[#e6fcf5] text-[#0f5132]'
-                      : 'bg-[#fff8e6] text-black'
+                        ? 'bg-[#ff705d]/30 text-[var(--text-ink)]'
+                        : 'bg-[#8ed462]/30 text-[var(--text-ink)]'
+                      : 'bg-[#f5e211]/30 text-[var(--text-ink)]'
                   }`}>
                     {isMatch ? (
-                      <div className="space-y-0.5">
-                        <div className="font-black text-sm flex items-center justify-center gap-1.5 text-black">
-                          <span>
-                            {flagMyChoice === 'RED'
-                              ? 'You BOTH called this a Red Flag! 🚩'
-                              : 'You BOTH called this a Green Flag! 🟢'}
-                          </span>
-                        </div>
+                      <div className="font-medium text-sm flex items-center justify-center gap-1.5">
+                        <span>
+                          {flagMyChoice === 'RED'
+                            ? 'You BOTH called this a Red Flag! 🚩'
+                            : 'You BOTH called this a Green Flag! 🟢'}
+                        </span>
                       </div>
                     ) : (
                       <div className="space-y-0.5">
-                        <div className="font-black text-sm flex items-center justify-center gap-1.5 text-black">
+                        <div className="font-medium text-sm flex items-center justify-center gap-1.5">
                           <span>⚡ Debate Alert! You had different takes.</span>
                         </div>
-                        <p className="text-xs font-black text-black">
-                          You chose <span className="font-black">{flagMyChoice === 'RED' ? '🚩 Red Flag' : '🟢 Green Flag'}</span>, while {partner.username} chose <span className="font-black">{flagPartnerChoice === 'RED' ? '🚩 Red Flag' : '🟢 Green Flag'}</span>.
+                        <p className="text-xs font-normal text-[var(--text-muted)]">
+                          You chose <span className="font-medium text-[var(--text-ink)]">{flagMyChoice === 'RED' ? '🚩 Red Flag' : '🟢 Green Flag'}</span>, while {partner.username} chose <span className="font-medium text-[var(--text-ink)]">{flagPartnerChoice === 'RED' ? '🚩 Red Flag' : '🟢 Green Flag'}</span>.
                         </p>
                       </div>
                     )}
@@ -1987,39 +1974,38 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 )}
 
                 {/* Red Flag & Green Flag Choice Buttons */}
-                <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+                <div className="grid grid-cols-2 gap-3">
                   {/* RED FLAG BUTTON */}
                   <button
                     type="button"
                     disabled={Boolean(flagMyChoice) || flagTimerSeconds === 0}
                     onClick={() => handleFlagPick('RED')}
-                    className={`p-3 sm:p-4 rounded-2xl border-2 sm:border-3 border-black flex flex-col items-center justify-center gap-1.5 sm:gap-2 transition-all relative overflow-hidden group cursor-pointer ${
+                    className={`p-4 rounded-[20px] border flex flex-col items-center justify-center gap-2 transition-colors relative overflow-hidden group cursor-pointer ${
                       flagMyChoice === 'RED'
-                        ? 'bg-[#dc341e] text-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] sm:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] scale-[1.02] ring-3 sm:ring-4 ring-rose-300'
-                        : 'bg-white text-black hover:bg-[#ffe3e8] hover:border-[#dc341e] shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] sm:shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px]'
+                        ? 'bg-[#ff705d] text-[#2c2e2a] border-[#2c2e2a] ring-2 ring-[#ff705d]/50'
+                        : 'bg-[var(--surface-card)] text-[var(--text-ink)] border-[var(--border-hairline)] hover:bg-[#ff705d]/15 hover:border-[#ff705d]'
                     }`}
                   >
-                    <div className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl border-2 border-black flex items-center justify-center text-xl sm:text-2xl shadow-xs transition-transform group-hover:scale-110 ${
-                      flagMyChoice === 'RED' ? 'bg-white text-[#dc341e]' : 'bg-[#dc341e]/15 text-[#dc341e]'
+                    <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border border-[var(--border-hairline)] flex items-center justify-center text-xl sm:text-2xl transition-transform group-hover:scale-105 ${
+                      flagMyChoice === 'RED' ? 'bg-[#fffdf6] text-[#2c2e2a]' : 'bg-[#ff705d]/20 text-[#2c2e2a]'
                     }`}>
                       🚩
                     </div>
                     <div className="text-center">
-                      <span className="text-xs sm:text-base font-black tracking-tight block text-black">
+                      <span className="text-xs sm:text-base font-medium tracking-tight block">
                         RED FLAG
                       </span>
                     </div>
 
                     {flagMyChoice === 'RED' && (
-                      <span className="text-[10px] font-black bg-white text-black px-2 py-0.5 rounded-full border border-black inline-flex items-center gap-1 shadow-2xs">
-                        <CheckCircle2 className="w-3 h-3 text-[#dc341e]" /> Locked In
+                      <span className="text-[10px] font-medium bg-[#fffdf6] text-[#2c2e2a] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 text-[#b42318]" /> Locked In
                       </span>
                     )}
 
-                    {/* Partner Reveal Badge */}
                     {isAnsweredBoth && flagPartnerChoice === 'RED' && (
-                      <div className="w-full mt-1 pt-1.5 border-t border-black/20 text-[10px] font-black text-center flex items-center justify-center gap-1 text-black">
-                        <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
+                      <div className="w-full mt-1 pt-1.5 border-t border-black/15 text-[10px] font-medium text-center flex items-center justify-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-[#b42318] animate-ping" />
                         <span>{partner.username} picked Red Flag</span>
                       </div>
                     )}
@@ -2030,33 +2016,32 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                     type="button"
                     disabled={Boolean(flagMyChoice) || flagTimerSeconds === 0}
                     onClick={() => handleFlagPick('GREEN')}
-                    className={`p-4 rounded-2xl border-3 border-black flex flex-col items-center justify-center gap-2 transition-all relative overflow-hidden group cursor-pointer ${
+                    className={`p-4 rounded-[20px] border flex flex-col items-center justify-center gap-2 transition-colors relative overflow-hidden group cursor-pointer ${
                       flagMyChoice === 'GREEN'
-                        ? 'bg-[#00e599] text-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] scale-[1.03] ring-4 ring-emerald-300'
-                        : 'bg-white text-black hover:bg-[#e6fcf5] hover:border-[#00e599] shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px]'
+                        ? 'bg-[#8ed462] text-[#2c2e2a] border-[#2c2e2a] ring-2 ring-[#8ed462]/50'
+                        : 'bg-[var(--surface-card)] text-[var(--text-ink)] border-[var(--border-hairline)] hover:bg-[#8ed462]/15 hover:border-[#8ed462]'
                     }`}
                   >
-                    <div className={`w-12 h-12 rounded-2xl border-2 border-black flex items-center justify-center text-2xl shadow-xs transition-transform group-hover:scale-110 ${
-                      flagMyChoice === 'GREEN' ? 'bg-black text-[#00e599]' : 'bg-[#00e599]/20 text-[#0f5132]'
+                    <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border border-[var(--border-hairline)] flex items-center justify-center text-xl sm:text-2xl transition-transform group-hover:scale-105 ${
+                      flagMyChoice === 'GREEN' ? 'bg-[#2c2e2a] text-[#8ed462]' : 'bg-[#8ed462]/20'
                     }`}>
                       🟢
                     </div>
                     <div className="text-center">
-                      <span className="text-sm sm:text-base font-black tracking-tight block text-black">
+                      <span className="text-xs sm:text-base font-medium tracking-tight block">
                         GREEN FLAG
                       </span>
                     </div>
 
                     {flagMyChoice === 'GREEN' && (
-                      <span className="text-[10px] font-black bg-black text-white px-2 py-0.5 rounded-full border border-black inline-flex items-center gap-1 shadow-2xs">
-                        <CheckCircle2 className="w-3 h-3 text-[#00e599]" /> Locked In
+                      <span className="text-[10px] font-medium bg-[#2c2e2a] text-[#fffdf6] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 text-[#8ed462]" /> Locked In
                       </span>
                     )}
 
-                    {/* Partner Reveal Badge */}
                     {isAnsweredBoth && flagPartnerChoice === 'GREEN' && (
-                      <div className="w-full mt-1 pt-1.5 border-t border-black/20 text-[10px] font-black text-center flex items-center justify-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping" />
+                      <div className="w-full mt-1 pt-1.5 border-t border-black/15 text-[10px] font-medium text-center flex items-center justify-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-[#2c2e2a] animate-ping" />
                         <span>{partner.username} picked Green Flag</span>
                       </div>
                     )}
@@ -2064,9 +2049,9 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 </div>
 
                 {/* Waiting indicator */}
-                <div className="text-center text-xs font-bold text-gray-500">
+                <div className="text-center text-xs font-medium text-[var(--text-muted)]">
                   {flagMyChoice && !flagPartnerChoice && (
-                    <span className="inline-flex items-center gap-1.5 text-[#701a31] font-extrabold animate-pulse">
+                    <span className="inline-flex items-center gap-1.5 text-[#701a31] dark:text-[var(--accent-maroon-ink)] animate-pulse">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                       Vote locked in! Waiting for {partner.username} to vote...
                     </span>
@@ -2085,13 +2070,13 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
           {activeGame === 'connect4' && (
             <div className="w-full max-w-md mx-auto space-y-3">
               {/* Scoreboard & Turn Header */}
-              <div className="flex items-center justify-between p-2.5 bg-white border-2 border-black rounded-2xl shadow-xs text-xs font-black">
+              <div className="flex items-center justify-between p-3 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] text-xs font-medium text-[var(--text-ink)]">
                 <div className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-[#dc341e] border border-black shrink-0" />
+                  <span className="w-4 h-4 rounded-full bg-[#ff705d] border border-[#2c2e2a]/30 shrink-0" />
                   <span>You ({myPlayerId === 1 ? c4Scores.p1 : c4Scores.p2})</span>
                 </div>
 
-                <div className="px-3 py-1 rounded-full border border-black font-extrabold text-[11px] bg-[#f4f4f0]">
+                <div className="px-3 py-1 rounded-full border border-[var(--border-hairline)] font-medium text-[11px] bg-[var(--surface-sandstone)]">
                   {c4Winner ? (
                     c4Winner === 'draw' ? 'Draw Game!' : c4Winner === myPlayerId ? '🎉 You Won!' : `🏆 ${partner.username} Won!`
                   ) : (
@@ -2101,12 +2086,12 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
 
                 <div className="flex items-center gap-2">
                   <span>{partner.username} ({myPlayerId === 1 ? c4Scores.p2 : c4Scores.p1})</span>
-                  <span className="w-4 h-4 rounded-full bg-[#ffc900] border border-black shrink-0" />
+                  <span className="w-4 h-4 rounded-full bg-[#f5e211] border border-[#2c2e2a]/30 shrink-0" />
                 </div>
               </div>
 
               {/* Connect 4 Board */}
-              <div className="bg-[#1877f2] p-2.5 sm:p-3.5 border-3 sm:border-4 border-black rounded-3xl shadow-[5px_5px_0px_0px_rgba(0,0,0,1)]">
+              <div className="bg-[#2ba0ff] p-3 sm:p-4 border border-[#2c2e2a]/20 rounded-[28px]">
                 {/* Column Drop Buttons Header */}
                 <div className="grid grid-cols-7 gap-1.5 sm:gap-2 mb-2">
                   {[0, 1, 2, 3, 4, 5, 6].map((col) => (
@@ -2115,10 +2100,10 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                       type="button"
                       disabled={Boolean(c4Winner) || c4Turn !== myPlayerId}
                       onClick={() => handleC4ColumnClick(col)}
-                      className={`h-7 sm:h-8 rounded-xl border-2 border-black flex items-center justify-center font-black text-xs transition-all ${
+                      className={`h-7 sm:h-8 rounded-full flex items-center justify-center font-medium text-xs transition-colors ${
                         c4Turn === myPlayerId && !c4Winner
-                          ? 'bg-white hover:bg-amber-300 text-black shadow-xs active:scale-95 cursor-pointer'
-                          : 'bg-white/40 text-black/40 cursor-not-allowed border-black/30'
+                          ? 'bg-[#fffdf6] hover:bg-[#f5e211] text-[#2c2e2a] active:scale-95 cursor-pointer'
+                          : 'bg-white/40 text-[#2c2e2a]/40 cursor-not-allowed'
                       }`}
                       title={`Drop in column ${col + 1}`}
                     >
@@ -2128,7 +2113,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 </div>
 
                 {/* 6x7 Matrix Grid */}
-                <div className="grid grid-cols-7 gap-1.5 sm:gap-2 bg-[#0d59b8] p-2 rounded-2xl border-2 border-black">
+                <div className="grid grid-cols-7 gap-1.5 sm:gap-2 bg-[#1674c4] p-2.5 rounded-[20px]">
                   {c4Board.map((row, rIdx) =>
                     row.map((cell, cIdx) => (
                       <button
@@ -2136,13 +2121,13 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                         type="button"
                         onClick={() => handleC4ColumnClick(cIdx)}
                         disabled={Boolean(c4Winner) || c4Turn !== myPlayerId}
-                        className="aspect-square rounded-full border-2 border-black flex items-center justify-center transition-all bg-[#0a4694] overflow-hidden relative shadow-inner"
+                        className="aspect-square rounded-full border border-white/25 flex items-center justify-center bg-[#0f5a9a] overflow-hidden relative"
                       >
                         {cell === 1 && (
-                          <div className="w-full h-full rounded-full bg-[#dc341e] border-2 border-black shadow-[inset_-2px_-2px_4px_rgba(0,0,0,0.4)] animate-in zoom-in-75 duration-200" />
+                          <div className="w-full h-full rounded-full bg-[#ff705d] border border-[#2c2e2a]/30 animate-in zoom-in-75 duration-200" />
                         )}
                         {cell === 2 && (
-                          <div className="w-full h-full rounded-full bg-[#ffc900] border-2 border-black shadow-[inset_-2px_-2px_4px_rgba(0,0,0,0.4)] animate-in zoom-in-75 duration-200" />
+                          <div className="w-full h-full rounded-full bg-[#f5e211] border border-[#2c2e2a]/30 animate-in zoom-in-75 duration-200" />
                         )}
                       </button>
                     ))
@@ -2155,7 +2140,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 <button
                   type="button"
                   onClick={handleC4Reset}
-                  className="px-4 py-2 bg-white hover:bg-black hover:text-white text-black font-extrabold text-xs rounded-xl border-2 border-black shadow-xs flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  className="btn-pill-ghost px-5 py-2 text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Restart Match</span>
@@ -2170,13 +2155,13 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
           {activeGame === 'tictactoe' && (
             <div className="w-full max-w-sm mx-auto space-y-3">
               {/* Scoreboard */}
-              <div className="flex items-center justify-between p-2.5 bg-white border-2 border-black rounded-2xl shadow-xs text-xs font-black">
-                <div className="flex items-center gap-1 text-[#701a31]">
+              <div className="flex items-center justify-between p-3 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] text-xs font-medium text-[var(--text-ink)]">
+                <div className="flex items-center gap-1.5 text-[#701a31] dark:text-[var(--accent-maroon-ink)]">
                   <span>You (✕)</span>
-                  <span className="px-1.5 py-0.5 bg-[#fff1f3] border border-black rounded">{myPlayerId === 1 ? tttScores.p1 : tttScores.p2}</span>
+                  <span className="px-2 py-0.5 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-full">{myPlayerId === 1 ? tttScores.p1 : tttScores.p2}</span>
                 </div>
 
-                <div className="px-3 py-1 rounded-full border border-black font-extrabold text-[11px] bg-[#ffc900] text-black">
+                <div className="px-3 py-1 rounded-full font-medium text-[11px] bg-[#f5e211] text-[#2c2e2a]">
                   {tttWinner ? (
                     tttWinner === 'draw' ? 'Draw!' : tttWinner === myPlayerId ? '🎉 You Won!' : `🏆 ${partner.username} Won!`
                   ) : (
@@ -2184,28 +2169,28 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 text-[#dc341e]">
+                <div className="flex items-center gap-1.5 text-[#ff705d]">
                   <span>{partner.username} (◯)</span>
-                  <span className="px-1.5 py-0.5 bg-[#ffe3e8] border border-black rounded">{myPlayerId === 1 ? tttScores.p2 : tttScores.p1}</span>
+                  <span className="px-2 py-0.5 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-full">{myPlayerId === 1 ? tttScores.p2 : tttScores.p1}</span>
                 </div>
               </div>
 
               {/* 3x3 Grid */}
-              <div className="grid grid-cols-3 gap-2 p-3 bg-white border-3 border-black rounded-3xl shadow-[5px_5px_0px_0px_rgba(0,0,0,1)]">
+              <div className="grid grid-cols-3 gap-2.5 p-3.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[28px]">
                 {tttBoard.map((cell, idx) => (
                   <button
                     key={idx}
                     type="button"
                     disabled={Boolean(tttWinner) || cell !== null || tttTurn !== myPlayerId}
                     onClick={() => handleTttCellClick(idx)}
-                    className={`aspect-square rounded-2xl border-2 border-black flex items-center justify-center font-black text-3xl sm:text-4xl transition-all shadow-xs ${
+                    className={`aspect-square rounded-[20px] border border-[var(--border-hairline)] flex items-center justify-center font-medium text-3xl sm:text-4xl transition-colors ${
                       cell === null && tttTurn === myPlayerId && !tttWinner
-                        ? 'bg-[#f4f4f0] hover:bg-[#fff1f3] cursor-pointer active:scale-95'
-                        : 'bg-white'
+                        ? 'bg-[var(--surface-sandstone)] hover:bg-[#8ed462]/20 cursor-pointer active:scale-95'
+                        : 'bg-[var(--surface-card)]'
                     }`}
                   >
-                    {cell === 1 && <span className="text-[#701a31] animate-in zoom-in-75">✕</span>}
-                    {cell === 2 && <span className="text-[#ffc900] animate-in zoom-in-75">◯</span>}
+                    {cell === 1 && <span className="text-[#701a31] dark:text-[var(--accent-maroon-ink)] animate-in zoom-in-75">✕</span>}
+                    {cell === 2 && <span className="text-[#f5e211] animate-in zoom-in-75">◯</span>}
                   </button>
                 ))}
               </div>
@@ -2215,7 +2200,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                 <button
                   type="button"
                   onClick={handleTttReset}
-                  className="px-4 py-2 bg-white hover:bg-black hover:text-white text-black font-extrabold text-xs rounded-xl border-2 border-black shadow-xs flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  className="btn-pill-ghost px-5 py-2 text-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Restart Tic-Tac-Toe</span>
@@ -2234,12 +2219,12 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
             return (
               <div className="w-full max-w-sm mx-auto space-y-3.5">
                 {/* Series Scoreboard Tracker */}
-                <div className="flex items-center justify-between p-3 bg-white border-2 border-black rounded-2xl shadow-xs text-xs font-black text-black">
+                <div className="flex items-center justify-between p-3.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] text-xs font-medium text-[var(--text-ink)]">
                   {/* Left: Your Score & Indicators */}
                   <div className="flex flex-col items-start gap-1">
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5">
                       <span>You</span>
-                      <span className="text-[10px] bg-black text-white px-1.5 py-0.2 rounded-md font-bold">
+                      <span className="text-[10px] bg-[#2c2e2a] text-[#fffdf6] px-2 py-0.2 rounded-full font-medium">
                         {rpsScores.me}/3
                       </span>
                     </div>
@@ -2247,8 +2232,8 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                       {[0, 1, 2].map((dotIdx) => (
                         <span
                           key={dotIdx}
-                          className={`w-3.5 h-3.5 rounded-full border-2 border-black transition-all ${
-                            rpsScores.me > dotIdx ? 'bg-[#00e599] shadow-xs scale-110' : 'bg-gray-200'
+                          className={`w-3.5 h-3.5 rounded-full border border-[var(--border-hairline)] transition-transform ${
+                            rpsScores.me > dotIdx ? 'bg-[#8ed462] scale-110' : 'bg-[var(--surface-sandstone)]'
                           }`}
                         />
                       ))}
@@ -2257,18 +2242,18 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
 
                   {/* Center: Best of 5 & Round Indicator */}
                   <div className="flex flex-col items-center gap-0.5">
-                    <span className="px-2.5 py-0.5 bg-[#ffc900] text-black border border-black rounded-full text-[10px] font-black uppercase shadow-2xs">
+                    <span className="px-2.5 py-0.5 bg-[#f5e211] text-[#2c2e2a] rounded-full text-[10px] font-medium uppercase">
                       Best of 5
                     </span>
-                    <span className="text-[10px] font-extrabold text-black/75">
+                    <span className="text-[10px] font-normal text-[var(--text-muted)]">
                       {isSeriesOver ? 'Series Complete' : `Round ${rpsRoundNumber} of 5`}
                     </span>
                   </div>
 
                   {/* Right: Partner's Score & Indicators */}
                   <div className="flex flex-col items-end gap-1">
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] bg-black text-white px-1.5 py-0.2 rounded-md font-bold">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] bg-[#2c2e2a] text-[#fffdf6] px-2 py-0.2 rounded-full font-medium">
                         {rpsScores.partner}/3
                       </span>
                       <span className="truncate max-w-[70px]">{partner.username}</span>
@@ -2277,8 +2262,8 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                       {[0, 1, 2].map((dotIdx) => (
                         <span
                           key={dotIdx}
-                          className={`w-3.5 h-3.5 rounded-full border-2 border-black transition-all ${
-                            rpsScores.partner > dotIdx ? 'bg-[#dc341e] shadow-xs scale-110' : 'bg-gray-200'
+                          className={`w-3.5 h-3.5 rounded-full border border-[var(--border-hairline)] transition-transform ${
+                            rpsScores.partner > dotIdx ? 'bg-[#ff705d] scale-110' : 'bg-[var(--surface-sandstone)]'
                           }`}
                         />
                       ))}
@@ -2288,17 +2273,17 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
 
                 {/* Series Champion Conclusion Banner */}
                 {isSeriesOver && (
-                  <div className={`p-4 border-3 border-black rounded-2xl text-center shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] space-y-2.5 animate-in zoom-in-95 ${
-                    isMeChampion ? 'bg-[#00e599] text-black' : 'bg-[#ff90e8] text-black'
+                  <div className={`p-4 border border-[var(--border-hairline)] rounded-[20px] text-center space-y-2.5 animate-in zoom-in-95 text-[#2c2e2a] ${
+                    isMeChampion ? 'bg-[#8ed462]' : 'bg-[#ff705d]'
                   }`}>
                     <div className="space-y-1">
                       <span className="text-2xl block">{isMeChampion ? '👑🏆' : '🎉👏'}</span>
-                      <h4 className="font-black text-base sm:text-lg">
+                      <h4 className="font-medium text-base sm:text-lg">
                         {isMeChampion
                           ? `Series Champion! You won ${rpsScores.me} - ${rpsScores.partner}!`
                           : `${partner.username} won the series ${rpsScores.partner} - ${rpsScores.me}!`}
                       </h4>
-                      <p className="text-xs font-bold">
+                      <p className="text-xs font-normal">
                         {isMeChampion
                           ? 'Outstanding performance in the Best-of-5 Shootout!'
                           : 'Great duel! Ready for a rematch?'}
@@ -2309,7 +2294,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                       <button
                         type="button"
                         onClick={handleRpsReset}
-                        className="px-4 py-2 bg-white hover:bg-black hover:text-white text-black font-black text-xs rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-1.5 cursor-pointer"
+                        className="px-4 py-2 bg-[#fffdf6] text-[#2c2e2a] hover:bg-[#f5e211] font-medium text-xs rounded-full flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Play Another Series</span>
@@ -2317,7 +2302,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                       <button
                         type="button"
                         onClick={() => switchGame('menu')}
-                        className="px-3.5 py-2 bg-[#ffc900] hover:bg-black hover:text-white text-black font-black text-xs rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] transition-all cursor-pointer"
+                        className="px-4 py-2 bg-[#2c2e2a] text-[#fffdf6] hover:opacity-90 font-medium text-xs rounded-full transition-opacity cursor-pointer"
                       >
                         <span>Menu</span>
                       </button>
@@ -2327,25 +2312,24 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
 
                 {/* Round Result Reveal Banner (During active series) */}
                 {!isSeriesOver && rpsResult && (
-                  <div className={`p-3.5 border-2 border-black rounded-2xl text-center shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] space-y-2 animate-in zoom-in-95 ${
+                  <div className={`p-4 border rounded-[20px] text-center space-y-2 animate-in zoom-in-95 text-[var(--text-ink)] ${
                     rpsResult === 'win'
-                      ? 'bg-[#e6fcf5] border-[#00e599] text-black'
+                      ? 'bg-[#8ed462]/20 border-[#8ed462]'
                       : rpsResult === 'lose'
-                      ? 'bg-[#ffe3e8] border-[#dc341e] text-black'
-                      : 'bg-[#fff8e6] border-[#ffc900] text-black'
+                      ? 'bg-[#ff705d]/20 border-[#ff705d]'
+                      : 'bg-[#f5e211]/20 border-[#f5e211]'
                   }`}>
-                    {/* Visual Clash Badges */}
-                    <div className="flex items-center justify-center gap-3 text-xs font-black">
-                      <span className="px-2.5 py-1 bg-white border border-black rounded-xl shadow-2xs">
+                    <div className="flex items-center justify-center gap-3 text-xs font-medium">
+                      <span className="px-3 py-1 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-full">
                         You: {rpsMyChoice === 'rock' ? '✊ Rock' : rpsMyChoice === 'paper' ? '✋ Paper' : '✌️ Scissors'}
                       </span>
-                      <span className="text-black/40 font-black">vs</span>
-                      <span className="px-2.5 py-1 bg-white border border-black rounded-xl shadow-2xs">
+                      <span className="text-[var(--text-muted)] font-normal">vs</span>
+                      <span className="px-3 py-1 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-full">
                         {partner.username}: {rpsPartnerChoice === 'rock' ? '✊ Rock' : rpsPartnerChoice === 'paper' ? '✋ Paper' : '✌️ Scissors'}
                       </span>
                     </div>
 
-                    <div className="font-black text-sm text-black">
+                    <div className="font-medium text-sm">
                       {rpsResult === 'win' && `🎉 You won Round ${rpsRoundNumber}! (+1 Win)`}
                       {rpsResult === 'lose' && `🏆 ${partner.username} won Round ${rpsRoundNumber}! (+1 Win)`}
                       {rpsResult === 'draw' && "🤝 Tie Round! Both picked the same (Replaying round)!"}
@@ -2354,7 +2338,7 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                     <button
                       type="button"
                       onClick={handleRpsNextRound}
-                      className="px-4 py-2 bg-[#ffc900] hover:bg-[#ffb700] text-black font-black text-xs rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none flex items-center justify-center gap-1.5 mx-auto transition-all cursor-pointer"
+                      className="btn-pill-grass px-5 py-2 text-xs flex items-center justify-center gap-1.5 mx-auto cursor-pointer"
                     >
                       <span>Next Round ({rpsResult === 'draw' ? `Replay Round ${rpsRoundNumber}` : `Round ${rpsRoundNumber + 1}`}) →</span>
                     </button>
@@ -2373,18 +2357,18 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
                       type="button"
                       disabled={Boolean(rpsMyChoice) || isSeriesOver}
                       onClick={() => handleRpsPick(item.key)}
-                      className={`p-3.5 sm:p-5 rounded-2xl border-2 sm:border-3 border-black flex flex-col items-center gap-1.5 transition-all ${
+                      className={`p-3.5 sm:p-5 rounded-[20px] border flex flex-col items-center gap-1.5 transition-colors ${
                         rpsMyChoice === item.key
-                          ? 'bg-[#701a31] text-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] scale-105 ring-2 ring-black'
+                          ? 'bg-[#701a31] text-white border-[#701a31] scale-105'
                           : isSeriesOver
-                          ? 'bg-gray-100 text-gray-400 border-gray-300 cursor-not-allowed'
-                          : 'bg-white text-black hover:bg-[#fff1f3] shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:scale-95 cursor-pointer'
+                          ? 'bg-[var(--surface-sandstone)] text-[var(--text-muted)] border-[var(--border-hairline)] cursor-not-allowed opacity-50'
+                          : 'bg-[var(--surface-card)] text-[var(--text-ink)] border-[var(--border-hairline)] hover:bg-[var(--surface-sandstone)] active:scale-95 cursor-pointer'
                       }`}
                     >
                       <span className="text-3xl sm:text-4xl">{item.icon}</span>
-                      <span className="text-xs font-black">{item.label}</span>
+                      <span className="text-xs font-medium">{item.label}</span>
                       {rpsMyChoice === item.key && (
-                        <span className="text-[9px] font-black bg-white text-black px-1.5 py-0.2 rounded-full border border-black shadow-2xs">
+                        <span className="text-[9px] font-medium bg-[#fffdf6] text-[#2c2e2a] px-2 py-0.2 rounded-full">
                           Locked In
                         </span>
                       )}
@@ -2394,20 +2378,20 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
 
                 {/* Status Indicator */}
                 {!isSeriesOver && (
-                  <div className="text-center text-xs font-black text-black">
+                  <div className="text-center text-xs font-medium text-[var(--text-ink)]">
                     {rpsMyChoice && !rpsPartnerChoice && (
-                      <span className="inline-flex items-center gap-1.5 text-black font-black animate-pulse bg-white px-3 py-1 rounded-xl border border-black shadow-2xs">
+                      <span className="inline-flex items-center gap-1.5 animate-pulse bg-[var(--surface-card)] px-3.5 py-1.5 rounded-full border border-[var(--border-hairline)]">
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                         Move locked in! Waiting for {partner.username} to pick...
                       </span>
                     )}
                     {!rpsMyChoice && rpsPartnerChoice && (
-                      <span className="inline-flex items-center gap-1.5 text-black font-black bg-[#ffc900] px-3 py-1 rounded-xl border border-black shadow-2xs animate-bounce">
+                      <span className="inline-flex items-center gap-1.5 text-[#2c2e2a] bg-[#f5e211] px-3.5 py-1.5 rounded-full animate-bounce">
                         ⚡ {partner.username} is locked in! Make your pick!
                       </span>
                     )}
                     {!rpsMyChoice && !rpsPartnerChoice && (
-                      <span className="text-black font-bold">
+                      <span className="text-[var(--text-muted)] font-normal">
                         Pick Rock, Paper, or Scissors for Round {rpsRoundNumber}!
                       </span>
                     )}
@@ -2423,37 +2407,37 @@ export const CampusGamesModal: React.FC<CampusGamesModalProps> = ({
             VICTORY & DUEL WINNER CELEBRATION OVERLAY (DotLottie Animation)
            ═══════════════════════════════════════════════════════════════════ */}
         {victoryData && (
-          <div className="absolute inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center animate-in zoom-in-95 fade-in duration-300">
+          <div className="absolute inset-0 z-50 bg-black/85 flex flex-col items-center justify-center p-6 text-center animate-in zoom-in-95 fade-in duration-300">
             {/* Animated Lottie Winner Cup */}
             <div className="relative">
               <DotLottieReact
                 src="/animated-assets/winner.lottie"
                 loop={true}
                 autoplay={true}
-                className="w-48 h-48 sm:w-60 sm:h-60 mx-auto drop-shadow-2xl"
+                className="w-48 h-48 sm:w-60 sm:h-60 mx-auto"
               />
             </div>
 
             {/* Winner Title Badge */}
             <div className="mt-1 space-y-2 max-w-sm mx-auto">
-              <div className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border-2 border-black font-black text-xs sm:text-sm uppercase tracking-wider shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] ${
-                victoryData.isMe ? 'bg-[#00e599] text-black animate-bounce' : 'bg-[#ffc900] text-black'
+              <div className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full font-medium text-xs sm:text-sm uppercase tracking-wider text-[#2c2e2a] ${
+                victoryData.isMe ? 'bg-[#8ed462] animate-bounce' : 'bg-[#f5e211]'
               }`}>
                 <Trophy className="w-4 h-4" />
                 <span>{victoryData.isMe ? 'Victory! You Won!' : `${victoryData.winnerUsername} Won!`}</span>
               </div>
 
-              <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+              <h3 className="text-2xl sm:text-3xl font-medium text-white tracking-tight">
                 {victoryData.isMe ? 'Campus Duel Champion!' : 'Better Luck Next Round!'}
               </h3>
 
-              <p className="text-xs sm:text-sm text-gray-300 font-medium">
+              <p className="text-xs sm:text-sm text-[#b5b5ae] font-normal">
                 {victoryData.gameName} duel concluded. Returning to the chatroom...
               </p>
 
               {/* Pulsing countdown pill */}
               <div className="pt-1.5">
-                <span className="inline-flex items-center gap-1.5 px-3.5 py-1 bg-white/20 text-white rounded-full text-xs font-bold border border-white/30 animate-pulse">
+                <span className="inline-flex items-center gap-1.5 px-3.5 py-1 bg-white/15 text-white rounded-full text-xs font-medium border border-white/25 animate-pulse">
                   <RefreshCw className="w-3 h-3 animate-spin" />
                   <span>Switching to chatroom...</span>
                 </span>

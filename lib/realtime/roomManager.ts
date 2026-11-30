@@ -1,7 +1,8 @@
 'use client';
 
 import { ChatMessage, UserProfile } from '../types';
-import { supabase, isSupabaseConfigured } from '../supabase/client';
+import { db, isFirebaseConfigured, COLLECTIONS } from '../firebase/client';
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 export type MessageCallback = (message: ChatMessage) => void;
 export type TypingCallback = (isTyping: boolean) => void;
@@ -19,9 +20,12 @@ class RoomManager {
   private knownMsgIds: Set<string> = new Set();
   private lastRawMessages: string | null = null;
   private syncInterval: NodeJS.Timeout | null = null;
-  private supabaseChannel: any = null;
+  private firestoreMsgsUnsub: (() => void) | null = null;
+  private firestoreRoomUnsub: (() => void) | null = null;
   private storageListener: ((e: StorageEvent) => void) | null = null;
   private unloadListener: (() => void) | null = null;
+  private roomJoinedAt: number = 0;
+  private lastHandledFsGameT: number = 0;
 
   private messageCallbacks: Set<MessageCallback> = new Set();
   private typingCallbacks: Set<TypingCallback> = new Set();
@@ -72,6 +76,8 @@ class RoomManager {
 
     this.currentRoomId = roomId;
     this.currentUserId = user.id;
+    this.roomJoinedAt = Date.now();
+    this.lastHandledFsGameT = 0;
 
     this.messageCallbacks.add(onMessage);
     this.typingCallbacks.add(onTyping);
@@ -80,10 +86,10 @@ class RoomManager {
     // 1. Load initial persisted messages from localStorage
     this.loadPersistedMessages();
 
-    // 2. Poll storage every 5s as a fallback safety net.
+    // 2. Sync localStorage every 5s (zero network/Firestore reads)
     this.syncInterval = setInterval(() => this.loadPersistedMessages(), 5000);
 
-    // 3. Storage event listener for instant cross-tab/browser sync
+    // 3. Storage event listener for instant cross-tab sync
     if (typeof window !== 'undefined') {
       this.storageListener = (e: StorageEvent) => {
         if (e.key === MSG_STORAGE_PREFIX + roomId) {
@@ -143,7 +149,6 @@ class RoomManager {
       window.addEventListener('storage', this.storageListener);
 
       this.unloadListener = () => {
-        // Synchronously notify room that this participant went offline / disconnected
         this.sendStatusSignal('offline');
         this.sendSkipSignal('disconnected');
       };
@@ -151,125 +156,94 @@ class RoomManager {
       window.addEventListener('pagehide', this.unloadListener);
     }
 
-    // 4. Connect to Supabase Realtime channel if configured
-    if (isSupabaseConfigured && supabase) {
-      try {
-        this.supabaseChannel = supabase.channel(`capitalk:room:${roomId}`);
-        this.supabaseChannel
-          .on('broadcast', { event: 'chat_message' }, ({ payload }: { payload: ChatMessage }) => {
-            if (payload && payload.sender_id !== user.id) {
-              this.persistMessage(payload);
-              this.dispatchMessage(payload);
-            }
-          })
-          .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { senderId: string; isTyping: boolean } }) => {
-            if (payload && payload.senderId !== user.id) {
-              this.typingCallbacks.forEach((cb) => cb(payload.isTyping));
-            }
-          })
-          .on('broadcast', { event: 'skip' }, ({ payload }: { payload: { senderId: string; reason?: string } }) => {
-            if (payload && payload.senderId !== user.id) {
-              this.skipCallbacks.forEach((cb) => cb(payload.reason));
-            }
-          })
-          .on('broadcast', { event: 'theme' }, ({ payload }: { payload: { senderId: string; theme?: string; isDarkMode?: boolean } }) => {
-            if (payload && payload.senderId !== user.id) {
-              this.themeCallbacks.forEach((cb) => cb(payload.theme || (payload.isDarkMode ? 'black' : 'maroon')));
-            }
-          })
-          .on('broadcast', { event: 'status' }, ({ payload }: { payload: { senderId: string; status: 'online' | 'idle' | 'offline' } }) => {
-            if (payload && payload.senderId !== user.id) {
-              this.statusCallbacks.forEach((cb) => cb(payload.status));
-            }
-          })
-          .on('broadcast', { event: 'game' }, ({ payload }: { payload: { senderId: string; gameData: any } }) => {
-            if (payload && payload.senderId !== user.id) {
-              this.gameCallbacks.forEach((cb) => cb(payload.gameData));
-            }
-          })
-          .on('broadcast', { event: 'friend_add' }, ({ payload }: { payload: { senderId: string; partnerProfile?: any; sender?: any } }) => {
-            if (payload && payload.senderId !== user.id) {
-              this.friendAddCallbacks.forEach((cb) => cb(payload.partnerProfile || payload.sender));
-            }
-          })
-          .on('broadcast', { event: 'loudspeaker_event' }, ({ payload }: any) => {
-            if (payload && payload.senderId !== user.id) {
-              try {
-                const { useChatStore } = require('../store/useChatStore');
-                const { playLoudspeakerChime } = require('../utils/audioChime');
-                if (payload.action === 'start' && payload.booking) {
-                  playLoudspeakerChime();
-                  useChatStore.setState({ activeLoudspeaker: payload.booking });
-                } else if (payload.action === 'end') {
-                  useChatStore.setState({ activeLoudspeaker: null });
-                } else if (payload.action === 'react' && payload.emoji) {
-                  const burst = {
-                    id: 'burst_' + Math.random().toString(36).substring(2, 9),
-                    emoji: payload.emoji,
-                    timestamp: Date.now(),
-                  };
-                  const store = useChatStore.getState();
-                  const current = store.loudspeakerReactionBursts || [];
-                  const active = store.activeLoudspeaker;
-                  const updatedActive = active ? {
-                    ...active,
-                    reaction_counts: {
-                      ...active.reaction_counts,
-                      [payload.emoji]: ((active.reaction_counts as any)[payload.emoji] || 0) + 1,
-                    },
-                  } : null;
-                  useChatStore.setState({
-                    activeLoudspeaker: updatedActive || active,
-                    loudspeakerReactionBursts: [...current.slice(-20), burst],
-                  });
-                }
-              } catch (e) {}
-            }
-          })
-          .subscribe();
-      } catch (e) {
-        console.warn('[RoomManager] Supabase Realtime channel error', e);
-      }
+    // 4. Primary: Connect to WebSocket server if available
+    const ws = this.getSocket();
+    const hasOpenWs = Boolean(ws && ws.readyState === WebSocket.OPEN);
+    if (hasOpenWs) {
+      this.rejoinRoomIfActive();
     }
 
-    // 5. Query Supabase Database for existing room messages across sessions
-    if (isSupabaseConfigured && supabase) {
+    // 5. Firestore persistence hydration (and real-time fallback ONLY if WebSocket is unavailable)
+    if (isFirebaseConfigured && db && !roomId.startsWith('bot_')) {
       try {
-        supabase
-          .from('messages')
-          .select('*')
-          .eq('room_id', roomId)
-          .order('created_at', { ascending: true })
-          .then(({ data, error }) => {
-            if (error) return;
-            if (data && data.length > 0) {
-              data.forEach((row: any) => {
+        const msgsQuery = query(
+          collection(db, COLLECTIONS.MESSAGES),
+          where('room_id', '==', roomId),
+          orderBy('created_at', 'asc'),
+          limit(100)
+        );
+
+        if (!hasOpenWs) {
+          this.firestoreMsgsUnsub = onSnapshot(msgsQuery, (snap) => {
+            snap.docChanges().forEach((change) => {
+              if (change.type === 'added' || change.type === 'modified') {
+                const row = change.doc.data();
                 const msg: ChatMessage = {
-                  id: row.id,
+                  id: row.id || change.doc.id,
                   room_id: row.room_id,
                   sender_id: row.sender_id,
                   sender_username: row.sender_username,
                   message: row.message,
-                  image_url: row.image_url,
+                  image_url: row.image_url || undefined,
+                  reply_to: row.reply_to || undefined,
+                  reactions: row.reactions || undefined,
+                  game_data: row.game_data || undefined,
                   created_at: row.created_at,
                 };
-                this.persistMessage(msg);
+                if (msg.sender_id !== user.id) {
+                  this.persistMessageLocally(msg);
+                  this.dispatchMessage(msg);
+                }
+              }
+            });
+          });
+
+          this.firestoreRoomUnsub = onSnapshot(doc(db, COLLECTIONS.CHAT_ROOMS, roomId), (snap) => {
+            if (!snap.exists()) return;
+            const roomData = snap.data();
+            if (roomData?.status === 'ended' && roomData?.ended_by !== user.id) {
+              this.skipCallbacks.forEach((cb) => cb(roomData.end_reason || 'left'));
+            }
+            const gs = roomData?.game_signal;
+            if (
+              gs &&
+              typeof gs.t === 'number' &&
+              gs.t >= this.roomJoinedAt &&
+              gs.t > this.lastHandledFsGameT &&
+              gs.senderId !== user.id &&
+              gs.gameData
+            ) {
+              this.lastHandledFsGameT = gs.t;
+              this.gameCallbacks.forEach((cb) => cb(gs.gameData));
+            }
+          });
+        } else {
+          // One-time fetch on room mount/reload to restore cross-session history
+          getDocs(msgsQuery)
+            .then((snap) => {
+              snap.forEach((docSnap) => {
+                const row = docSnap.data();
+                const msg: ChatMessage = {
+                  id: row.id || docSnap.id,
+                  room_id: row.room_id,
+                  sender_id: row.sender_id,
+                  sender_username: row.sender_username,
+                  message: row.message,
+                  image_url: row.image_url || undefined,
+                  reply_to: row.reply_to || undefined,
+                  reactions: row.reactions || undefined,
+                  game_data: row.game_data || undefined,
+                  created_at: row.created_at,
+                };
+                this.persistMessageLocally(msg);
                 this.dispatchMessage(msg);
               });
-            }
-          }, () => {});
-      } catch (e) {}
-    }
-
-    // 6. Connect to WebSocket server if available
-    const ws = this.getSocket();
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({
-        type: 'ROOM_JOIN',
-        roomId,
-        userId: user.id,
-        partnerId: this.currentPartnerId,
-      }));
+            })
+            .catch(() => {});
+        }
+      } catch (e) {
+        console.warn('[RoomManager] Firestore hydration notice:', e);
+      }
     }
   }
 
@@ -278,7 +252,7 @@ class RoomManager {
       case 'CHAT_MESSAGE': {
         const msg: ChatMessage = data.message;
         if (msg && msg.sender_id !== this.currentUserId) {
-          this.persistMessage(msg);
+          this.persistMessageLocally(msg);
           this.dispatchMessage(msg);
         }
         break;
@@ -469,12 +443,10 @@ class RoomManager {
 
     const signal = { type: 'GAME', gameData, senderId: this.currentUserId, t: Date.now() + Math.random() };
 
-    // Broadcast 1: LocalStorage signal
     if (typeof window !== 'undefined') {
       localStorage.setItem(SIGNAL_STORAGE_PREFIX + this.currentRoomId, JSON.stringify(signal));
     }
 
-    // Broadcast 2: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -482,17 +454,14 @@ class RoomManager {
         roomId: this.currentRoomId,
         gameData,
       }));
+      return;
     }
 
-    // Broadcast 3: Supabase Realtime
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'game',
-          payload: { senderId: this.currentUserId, gameData },
-        });
-      } catch (e) {}
+    // Firestore fallback when WS unavailable
+    if (isFirebaseConfigured && db && !this.currentRoomId.startsWith('bot_')) {
+      updateDoc(doc(db, COLLECTIONS.CHAT_ROOMS, this.currentRoomId), {
+        game_signal: signal,
+      }).catch(() => {});
     }
   }
 
@@ -502,12 +471,10 @@ class RoomManager {
     const themeVal = typeof theme === 'boolean' ? (theme ? 'black' : 'maroon') : theme;
     const signal = { type: 'THEME', theme: themeVal, senderId: this.currentUserId, t: Date.now() };
 
-    // Broadcast 1: LocalStorage signal
     if (typeof window !== 'undefined') {
       localStorage.setItem(SIGNAL_STORAGE_PREFIX + this.currentRoomId, JSON.stringify(signal));
     }
 
-    // Broadcast 2: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -516,17 +483,6 @@ class RoomManager {
         theme,
       }));
     }
-
-    // Broadcast 3: Supabase Realtime
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'theme',
-          payload: { senderId: this.currentUserId, theme },
-        });
-      } catch (e) {}
-    }
   }
 
   public sendStatusSignal(status: 'online' | 'idle' | 'offline') {
@@ -534,12 +490,10 @@ class RoomManager {
 
     const signal = { type: 'STATUS', status, senderId: this.currentUserId, t: Date.now() + Math.random() };
 
-    // Broadcast 1: LocalStorage signal
     if (typeof window !== 'undefined') {
       localStorage.setItem(SIGNAL_STORAGE_PREFIX + this.currentRoomId, JSON.stringify(signal));
     }
 
-    // Broadcast 2: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -548,17 +502,6 @@ class RoomManager {
         status,
       }));
     }
-
-    // Broadcast 3: Supabase Realtime
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'status',
-          payload: { senderId: this.currentUserId, status },
-        });
-      } catch (e) {}
-    }
   }
 
   public sendFriendAddSignal(partnerProfile: UserProfile) {
@@ -566,12 +509,10 @@ class RoomManager {
 
     const signal = { type: 'FRIEND_ADD', partnerProfile, senderId: this.currentUserId, t: Date.now() };
 
-    // Broadcast 1: LocalStorage signal
     if (typeof window !== 'undefined') {
       localStorage.setItem(SIGNAL_STORAGE_PREFIX + this.currentRoomId, JSON.stringify(signal));
     }
 
-    // Broadcast 2: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -580,28 +521,15 @@ class RoomManager {
         partnerProfile,
       }));
     }
-
-    // Broadcast 3: Supabase Realtime
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'friend_add',
-          payload: { senderId: this.currentUserId, partnerProfile },
-        });
-      } catch (e) {}
-    }
   }
 
   public sendLoudspeakerEvent(action: 'start' | 'end' | 'react', data: any = {}) {
     const payload = { action, ...data, senderId: this.currentUserId, t: Date.now() };
 
-    // Broadcast 1: LocalStorage signal
     if (this.currentRoomId && typeof window !== 'undefined') {
       localStorage.setItem(SIGNAL_STORAGE_PREFIX + this.currentRoomId, JSON.stringify({ type: 'LOUDSPEAKER_EVENT', ...payload }));
     }
 
-    // Broadcast 2: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN && this.currentRoomId) {
       ws.send(JSON.stringify({
@@ -609,17 +537,6 @@ class RoomManager {
         roomId: this.currentRoomId,
         ...payload,
       }));
-    }
-
-    // Broadcast 3: In-Room Supabase Realtime Channel
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'loudspeaker_event',
-          payload,
-        });
-      } catch (e) {}
     }
   }
 
@@ -629,7 +546,7 @@ class RoomManager {
     this.persistMessage(msg);
     this.knownMsgIds.add(msg.id);
 
-    // Broadcast 1: WebSocket server
+    // Primary real-time relay: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -638,17 +555,6 @@ class RoomManager {
         message: msg,
       }));
     }
-
-    // Broadcast 2: Supabase Realtime (for Netlify/Vercel production)
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'chat_message',
-          payload: msg,
-        });
-      } catch (e) {}
-    }
   }
 
   public sendTypingSignal(isTyping: boolean) {
@@ -656,12 +562,10 @@ class RoomManager {
 
     const signal = { type: 'TYPING', isTyping, senderId: this.currentUserId, t: Date.now() };
 
-    // Broadcast 1: LocalStorage signal
     if (typeof window !== 'undefined') {
       localStorage.setItem(SIGNAL_STORAGE_PREFIX + this.currentRoomId, JSON.stringify(signal));
     }
 
-    // Broadcast 2: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -670,17 +574,6 @@ class RoomManager {
         isTyping,
       }));
     }
-
-    // Broadcast 3: Supabase Realtime
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'typing',
-          payload: { senderId: this.currentUserId, isTyping },
-        });
-      } catch (e) {}
-    }
   }
 
   public sendSkipSignal(reason?: string) {
@@ -688,12 +581,10 @@ class RoomManager {
 
     const signal = { type: 'SKIP', reason, senderId: this.currentUserId, t: Date.now() };
 
-    // Broadcast 1: LocalStorage signal
     if (typeof window !== 'undefined') {
       localStorage.setItem(SIGNAL_STORAGE_PREFIX + this.currentRoomId, JSON.stringify(signal));
     }
 
-    // Broadcast 2: WebSocket server
     const ws = this.getSocket();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -703,15 +594,18 @@ class RoomManager {
       }));
     }
 
-    // Broadcast 3: Supabase Realtime
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'skip',
-          payload: { senderId: this.currentUserId, reason },
-        });
-      } catch (e) {}
+    if (isFirebaseConfigured && db && !this.currentRoomId.startsWith('bot_')) {
+      setDoc(
+        doc(db, COLLECTIONS.CHAT_ROOMS, this.currentRoomId),
+        {
+          id: this.currentRoomId,
+          status: 'ended',
+          ended_at: new Date().toISOString(),
+          ended_by: this.currentUserId || null,
+          end_reason: reason || 'skipped',
+        },
+        { merge: true }
+      ).catch(() => {});
     }
   }
 
@@ -734,17 +628,10 @@ class RoomManager {
     this.dispatchMessage(msg);
   }
 
-  public persistMessage(msg: ChatMessage) {
+  private persistMessageLocally(msg: ChatMessage) {
     if (typeof window === 'undefined') return;
     const roomId = msg.room_id || this.currentRoomId;
     if (!roomId) return;
-
-    // Reaction updates should be dispatched without persisting as empty text messages
-    if (msg.reaction_update) {
-      this.dispatchMessage(msg);
-      return;
-    }
-
     try {
       const key = MSG_STORAGE_PREFIX + roomId;
       const raw = localStorage.getItem(key);
@@ -755,32 +642,49 @@ class RoomManager {
         localStorage.setItem(key, JSON.stringify(trimmed));
       }
     } catch (e) {}
+  }
 
+  public persistMessage(msg: ChatMessage) {
+    if (typeof window === 'undefined') return;
+    const roomId = msg.room_id || this.currentRoomId;
+    if (!roomId) return;
+
+    if (msg.reaction_update) {
+      this.dispatchMessage(msg);
+      return;
+    }
+
+    this.persistMessageLocally(msg);
     this.dispatchMessage(msg);
 
-    // Persist asynchronously to Supabase PostgreSQL database
-    if (isSupabaseConfigured && supabase) {
-      try {
-        supabase
-          .from('messages')
-          .upsert(
-            {
-              id: msg.id,
-              room_id: roomId,
-              sender_id: msg.sender_id,
-              sender_username: msg.sender_username,
-              message: msg.message || '',
-              image_url: msg.image_url || null,
-              created_at: msg.created_at,
-            },
-            { onConflict: 'id', ignoreDuplicates: true }
-          )
-          .then(({ error }) => {
-            if (error && error.code !== '23505' && !error.message.includes('duplicate key')) {
-              console.warn('[DB Messages Insert Notice]', error.message);
-            }
-          }, () => {});
-      } catch (e) {}
+    // Persist once per message to Firestore `messages` collection (sender writes only)
+    const isSenderOrBot =
+      msg.sender_id === this.currentUserId ||
+      msg.sender_id?.startsWith('bot_');
+
+    if (isFirebaseConfigured && db && isSenderOrBot && !roomId.startsWith('bot_')) {
+      const safeImageUrl =
+        msg.image_url && !msg.image_url.startsWith('data:') ? msg.image_url : null;
+
+      setDoc(
+        doc(db, COLLECTIONS.MESSAGES, msg.id),
+        {
+          id: msg.id,
+          room_id: roomId,
+          sender_id: msg.sender_id,
+          sender_username: msg.sender_username || 'Student',
+          message: msg.message || '',
+          image_url: safeImageUrl,
+          reply_to_id: msg.reply_to?.id || null,
+          reply_to: msg.reply_to || null,
+          reactions: msg.reactions || null,
+          created_at: msg.created_at || new Date().toISOString(),
+          game_data: msg.game_data || null,
+        },
+        { merge: true }
+      ).catch((err) => {
+        console.warn('[Firestore Messages Insert Notice]', err?.message || err);
+      });
     }
   }
 
@@ -790,8 +694,6 @@ class RoomManager {
       const key = MSG_STORAGE_PREFIX + this.currentRoomId;
       const raw = localStorage.getItem(key);
       if (!raw) return;
-      // Skip parse + iteration entirely if storage hasn't changed since last check.
-      // This is the common case and avoids O(n) work on every poll tick.
       if (raw === this.lastRawMessages) return;
       this.lastRawMessages = raw;
       const msgs: ChatMessage[] = JSON.parse(raw);
@@ -807,6 +709,19 @@ class RoomManager {
 
   public setPartnerId(partnerId: string) {
     this.currentPartnerId = partnerId;
+  }
+
+  public rejoinRoomIfActive() {
+    if (!this.currentRoomId || !this.currentUserId) return;
+    const ws = this.getSocket();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'ROOM_JOIN',
+        roomId: this.currentRoomId,
+        userId: this.currentUserId,
+        partnerId: this.currentPartnerId,
+      }));
+    }
   }
 
   public leaveRoom() {
@@ -826,14 +741,14 @@ class RoomManager {
       this.syncInterval = null;
     }
 
-    if (this.supabaseChannel) {
-      const channelToClean = this.supabaseChannel;
-      this.supabaseChannel = null;
-      setTimeout(() => {
-        try {
-          channelToClean.unsubscribe();
-        } catch (e) {}
-      }, 1000);
+    if (this.firestoreMsgsUnsub) {
+      try { this.firestoreMsgsUnsub(); } catch (e) {}
+      this.firestoreMsgsUnsub = null;
+    }
+
+    if (this.firestoreRoomUnsub) {
+      try { this.firestoreRoomUnsub(); } catch (e) {}
+      this.firestoreRoomUnsub = null;
     }
 
     this.messageCallbacks.clear();
@@ -843,6 +758,8 @@ class RoomManager {
     this.statusCallbacks.clear();
     this.knownMsgIds.clear();
     this.lastRawMessages = null;
+    this.roomJoinedAt = 0;
+    this.lastHandledFsGameT = 0;
     this.currentRoomId = null;
     this.currentUserId = null;
     this.currentPartnerId = null;

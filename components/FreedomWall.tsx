@@ -2,8 +2,10 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useChatStore } from '../lib/store/useChatStore';
 import { CU_DEPARTMENTS, getAvatarForPseudonym } from '../lib/constants';
 import { analyzeContentModeration } from '../lib/utils/profanityFilter';
+import { countWords } from '../lib/utils/textLimits';
 import { FreedomComment, FreedomPost, FreedomPollOption } from '../lib/types';
-import { supabase, isSupabaseConfigured } from '../lib/supabase/client';
+import { db, isFirebaseConfigured, COLLECTIONS } from '../lib/firebase/client';
+import { collection, doc, increment, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import {
   getAdminToken,
@@ -52,6 +54,9 @@ import {
 } from 'lucide-react';
 import { ReportNoteModal } from './ReportNoteModal';
 import { DeleteNoteModal } from './DeleteNoteModal';
+import { ModalShell } from './ModalShell';
+import { formatRelativeTime } from '../lib/utils/formatRelativeTime';
+import { isColorDark } from '../lib/utils';
 import { getOrCreatePersistentUUID } from '../lib/utils/uuid';
 import { processUploadedImage } from '../lib/utils/imagePipeline';
 
@@ -87,67 +92,20 @@ const FbGifIcon = ({ className = 'w-6 h-6' }: { className?: string }) => (
   </svg>
 );
 
-// ─── Real-time Relative Time Formatter ─────────────────────────────────────────
-
-const formatRelativeTime = (timestamp?: number | string | null, currentNow: number = Date.now()): string => {
-  if (!timestamp) return 'Just now';
-  const numTimestamp = typeof timestamp === 'string' ? Number(timestamp) || Date.parse(timestamp) : timestamp;
-  if (!numTimestamp || isNaN(numTimestamp)) return 'Just now';
-
-  const diffSeconds = Math.max(0, Math.floor((currentNow - numTimestamp) / 1000));
-  if (diffSeconds < 45) return 'Just now';
-  
-  const diffMinutes = Math.floor(diffSeconds / 60);
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
-  
-  const diffHours = Math.floor(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return `${diffDays}d ago`;
-
-  const diffWeeks = Math.floor(diffDays / 7);
-  if (diffWeeks < 4) return `${diffWeeks}w ago`;
-
-  const diffMonths = Math.floor(diffDays / 30);
-  if (diffMonths < 12) return `${diffMonths}mo ago`;
-
-  const diffYears = Math.floor(diffDays / 365);
-  return `${diffYears}y ago`;
-};
-
-// ─── Color Luminance & Contrast Helper ─────────────────────────────────────────
-
-const isColorDark = (hexColor?: string): boolean => {
-  if (!hexColor) return false;
-  const c = hexColor.trim().toLowerCase();
-  if (c === '#701a31' || c === '#c41e3a' || c === '#4d0d1f' || c === '#000000' || c === '#18181b' || c === '#1f2937') return true;
-  if (c === '#ffffff' || c === '#ffc900' || c === '#ff90e8' || c === '#00e599' || c === '#7dd3fc') return false;
-  const hex = c.replace('#', '');
-  if (hex.length === 6) {
-    const r = parseInt(hex.substring(0, 2), 16);
-    const g = parseInt(hex.substring(2, 4), 16);
-    const b = parseInt(hex.substring(4, 6), 16);
-    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    return luminance < 0.55;
-  }
-  return false;
-};
-
 // ─── Stacked Reaction Badges ──────────────────────────────────────────────────
 
 const renderStackedReactionBadges = (hasLiked: boolean, likesCount: number) => {
   if (likesCount <= 0) {
     return (
-      <div className="w-5 h-5 rounded-full bg-gray-100 flex items-center justify-center border border-white shadow-2xs">
-        <Heart className="w-2.5 h-2.5 text-gray-400" />
+      <div className="w-5 h-5 rounded-full bg-[var(--surface-sandstone)] flex items-center justify-center border border-[var(--border-hairline)]">
+        <Heart className="w-2.5 h-2.5 text-[var(--text-muted)]" />
       </div>
     );
   }
 
   return (
     <div className="flex -space-x-1.5 items-center shrink-0">
-      <div className="w-5 h-5 rounded-full bg-[#f33e5b] flex items-center justify-center border-2 border-white shadow-2xs z-20">
+      <div className="w-5 h-5 rounded-full bg-[#701a31] flex items-center justify-center border border-white z-20">
         <Heart className="w-2.5 h-2.5 text-white fill-white" />
       </div>
     </div>
@@ -215,10 +173,10 @@ const CAMPUS_GIF_COLLECTIONS: CampusGifCategory[] = [
 const POST_COLORS = [
   { name: 'Maroon', hex: '#701a31' },
   { name: 'Crimson', hex: '#c41e3a' },
-  { name: 'Gold', hex: '#ffc900' },
-  { name: 'Pink', hex: '#ff90e8' },
-  { name: 'Mint', hex: '#00e599' },
-  { name: 'Sky', hex: '#7dd3fc' },
+  { name: 'Sunshine', hex: '#f5e211' },
+  { name: 'Coral', hex: '#ff705d' },
+  { name: 'Grass', hex: '#8ed462' },
+  { name: 'Sky', hex: '#2ba0ff' },
 ];
 
 export const FreedomWall: React.FC = () => {
@@ -236,6 +194,9 @@ export const FreedomWall: React.FC = () => {
     addWallNotification,
     setViewState,
     goBack,
+    hasMoreFreedomPosts,
+    isFetchingMoreFreedomPosts,
+    loadMoreFreedomPosts,
     startSearch,
     targetPostId,
     setTargetPostId,
@@ -508,6 +469,7 @@ export const FreedomWall: React.FC = () => {
   const [showDeptModal, setShowDeptModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
+  const [expandedPostIds, setExpandedPostIds] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Comments Feature State
@@ -604,72 +566,46 @@ export const FreedomWall: React.FC = () => {
       } catch (e) {}
     }
 
-    // Persist to Supabase Database & Broadcast across devices
-    if (supabase && isSupabaseConfigured) {
-      try {
-        await supabase
-          .from('freedom_comments')
-          .update({ likes_count: updatedCount, liked_by_users: updatedUsers })
-          .eq('id', comment.id);
-
-        const wallChan = supabase.channel('capitalk_global_wall_events');
-        wallChan.send({
-          type: 'broadcast',
-          event: 'FREEDOM_COMMENT_LIKE',
-          payload: {
-            commentId: comment.id,
-            postId: comment.post_id,
-            likesCount: updatedCount,
-            likedByUsers: updatedUsers,
-            likedByProfiles: updatedProfiles,
-          },
-        }).then(() => {}, () => {});
-      } catch (e) {
-        console.warn('Could not persist comment like to Supabase:', e);
-      }
+    // Persist comment like to Cloud Firestore
+    if (db && isFirebaseConfigured) {
+      updateDoc(doc(db, COLLECTIONS.FREEDOM_COMMENTS, comment.id), {
+        likes_count: updatedCount,
+        liked_by_users: updatedUsers,
+      }).catch((e) => {
+        console.warn('Could not persist comment like to Firestore:', e);
+      });
     }
   };
 
   React.useEffect(() => {
-    const fetchCounts = async () => {
-      const counts: Record<string, number> = {};
-
-      if (supabase && isSupabaseConfigured) {
-        try {
-          const { data } = await supabase.from('freedom_comments').select('post_id');
-          if (data) {
-            data.forEach((row: any) => {
-              counts[row.post_id] = (counts[row.post_id] || 0) + 1;
-            });
-          }
-        } catch (e) {}
+    const counts: Record<string, number> = {};
+    (freedomPosts || []).forEach((p) => {
+      if (typeof p.comments_count === 'number' && p.comments_count > 0) {
+        counts[p.id] = p.comments_count;
       }
+    });
 
-      // Merge local storage comment counts
-      if (typeof window !== 'undefined') {
-        try {
-          for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && key.startsWith('capitalk_comments_')) {
-              const postId = key.replace('capitalk_comments_', '');
-              const raw = localStorage.getItem(key);
-              if (raw) {
-                const list: any[] = JSON.parse(raw);
-                counts[postId] = Math.max(counts[postId] || 0, list.length);
-              }
+    if (typeof window !== 'undefined') {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith('capitalk_comments_')) {
+            const postId = key.replace('capitalk_comments_', '');
+            const raw = localStorage.getItem(key);
+            if (raw) {
+              const list: any[] = JSON.parse(raw);
+              counts[postId] = Math.max(counts[postId] || 0, list.length);
             }
           }
-        } catch (e) {}
-      }
+        }
+      } catch (e) {}
+    }
 
-      setCommentsCountMap(counts);
-    };
-    fetchCounts();
-  }, [freedomPosts.length]);
+    setCommentsCountMap(counts);
+  }, [freedomPosts]);
 
   const openCommentsModal = async (post: FreedomPost) => {
     setSelectedPostForComments(post);
-    setIsFetchingComments(true);
     setCommentsList([]);
     setReplyingTo(null);
     setExpandedReplyCommentIds({});
@@ -682,80 +618,43 @@ export const FreedomWall: React.FC = () => {
       } catch (e) {}
     }
 
-    if (supabase && isSupabaseConfigured) {
-      try {
-        const { data, error } = await supabase
-          .from('freedom_comments')
-          .select('*')
-          .eq('post_id', post.id)
-          .order('created_at', { ascending: true });
-
-        if (data && !error) {
-          const dbIds = new Set(data.map((c: any) => c.id));
-          const localOnly = localComments.filter((c) => !dbIds.has(c.id));
-          const merged = [...(data as FreedomComment[]), ...localOnly].sort(
-            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          );
-
-          setCommentsList(merged);
-          setIsFetchingComments(false);
-          return;
-        }
-      } catch (e) {}
-    }
-
     setCommentsList(localComments);
-    setIsFetchingComments(false);
+    setIsFetchingComments(Boolean(db && isFirebaseConfigured && localComments.length === 0));
   };
 
-  // Real-time synchronization for comments & comment likes across devices
+  // Real-time Firestore listener for comments (active only when modal is open)
   React.useEffect(() => {
     if (!selectedPostForComments) return;
     const postId = selectedPostForComments.id;
 
-    const refreshComments = async () => {
-      if (supabase && isSupabaseConfigured) {
-        try {
-          const { data, error } = await supabase
-            .from('freedom_comments')
-            .select('*')
-            .eq('post_id', postId)
-            .order('created_at', { ascending: true });
-
-          if (data && !error) {
-            setCommentsList((prev) => {
-              const dbMap = new Map(data.map((c: any) => [c.id, c]));
-              const updated = prev.map((localC) => (dbMap.has(localC.id) ? (dbMap.get(localC.id) as FreedomComment) : localC));
-              data.forEach((dbC: any) => {
-                if (!prev.some((p) => p.id === dbC.id)) {
-                  updated.push(dbC as FreedomComment);
-                }
-              });
-              return updated.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-            });
-          }
-        } catch (e) {}
-      }
-    };
-
-    // Polling interval every 2.5s for live multi-device reflection
-    const pollTimer = setInterval(refreshComments, 2500);
-
-    // Supabase Realtime channel
-    let channel: any = null;
-    if (supabase && isSupabaseConfigured) {
+    let unsubscribeComments: (() => void) | null = null;
+    if (db && isFirebaseConfigured) {
       try {
-        channel = supabase
-          .channel(`freedom_comments_${postId}`)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'freedom_comments', filter: `post_id=eq.${postId}` },
-            () => {
-              refreshComments();
-            }
-          )
-          .subscribe();
-      } catch (e) {}
+        const commentsQ = query(
+          collection(db, COLLECTIONS.FREEDOM_COMMENTS),
+          where('post_id', '==', postId),
+          orderBy('created_at', 'asc'),
+          limit(100)
+        );
+        unsubscribeComments = onSnapshot(commentsQ, (snap) => {
+          const dbComments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as FreedomComment));
+          setCommentsList((prev) => {
+            const dbMap = new Map(dbComments.map((c) => [c.id, c]));
+            const merged = dbComments.slice();
+            prev.forEach((localC) => {
+              if (!dbMap.has(localC.id)) merged.push(localC);
+            });
+            return merged.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+          });
+          setCommentsCountMap((prev) => ({
+            ...prev,
+            [postId]: Math.max(prev[postId] || 0, dbComments.length),
+          }));
+          setIsFetchingComments(false);
+        });
+      } catch (e) {
+        setIsFetchingComments(false);
+      }
     }
 
     // BroadcastChannel listener for instant cross-tab sync
@@ -778,9 +677,8 @@ export const FreedomWall: React.FC = () => {
     }
 
     return () => {
-      clearInterval(pollTimer);
-      if (channel && supabase) {
-        supabase.removeChannel(channel);
+      if (unsubscribeComments) {
+        try { unsubscribeComments(); } catch {}
       }
       if (bc) {
         bc.close();
@@ -867,82 +765,69 @@ export const FreedomWall: React.FC = () => {
       } catch (e) {}
     }
 
-    if (supabase && isSupabaseConfigured) {
+    if (db && isFirebaseConfigured) {
       try {
         const insertPayload: any = {
           id: newComment.id,
           post_id: newComment.post_id,
+          author_id: newComment.author_id || null,
           author_alias: newComment.author_alias,
-          department: newComment.department,
+          department: newComment.department || 'General',
+          author_avatar: newComment.author_avatar || null,
+          author_bio: newComment.author_bio || null,
           message: newComment.message,
-          reply_to_comment_id: newComment.reply_to_comment_id,
-          reply_to_alias: newComment.reply_to_alias,
+          reply_to_comment_id: newComment.reply_to_comment_id || null,
+          reply_to_alias: newComment.reply_to_alias || null,
+          likes_count: 0,
+          liked_by_users: [],
+          is_admin: isCommentAdmin,
           created_at: newComment.created_at,
         };
-        if (newComment.author_id) insertPayload.author_id = newComment.author_id;
-        if (newComment.author_avatar) insertPayload.author_avatar = newComment.author_avatar;
-        if (newComment.author_bio) insertPayload.author_bio = newComment.author_bio;
-        if (newComment.is_admin) insertPayload.is_admin = newComment.is_admin;
 
-        let { error: commentError } = await supabase.from('freedom_comments').insert(insertPayload);
-        if (commentError && (commentError.message?.includes('author_id') || commentError.message?.includes('author_avatar') || commentError.message?.includes('author_bio') || commentError.message?.includes('is_admin'))) {
-          delete insertPayload.author_id;
-          delete insertPayload.author_avatar;
-          delete insertPayload.author_bio;
-          delete insertPayload.is_admin;
-          await supabase.from('freedom_comments').insert(insertPayload);
+        if (isCommentAdmin) {
+          const adminToken = getAdminToken();
+          await fetch('/api/freedom-wall/moderate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(adminToken ? { 'x-admin-token': adminToken } : {}),
+            },
+            body: JSON.stringify({
+              action: 'comment',
+              postId: selectedPostForComments.id,
+              commentData: insertPayload,
+            }),
+          }).catch(() => {});
+        } else {
+          await setDoc(doc(db, COLLECTIONS.FREEDOM_COMMENTS, newComment.id), insertPayload);
+          await updateDoc(doc(db, COLLECTIONS.FREEDOM_POSTS, selectedPostForComments.id), {
+            comments_count: increment(1),
+          }).catch(() => {});
         }
 
         const targetUserId = selectedPostForComments.author_id || selectedPostForComments.id;
-        
-        // 1. Send to user-specific channel
-        const userChannel = supabase.channel(`user:${targetUserId}:notifications`);
-        userChannel.send({
-          type: 'broadcast',
-          event: 'new_notification',
-          payload: {
-            target_user_id: targetUserId,
-            post_id: selectedPostForComments.id,
-            type: 'comment',
-            actor_alias: newComment.author_alias,
-            actor_username: actorUsername,
-            actor_avatar: actorAvatar,
-            actor_department: newComment.department,
-            message_snippet: selectedPostForComments.message.slice(0, 60),
-            comment_text: newComment.message.slice(0, 60),
-          },
-        }).then(() => {}, () => {});
+        const notifId = 'notif_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+        const cleanTargetId = (targetUserId || '').trim().toLowerCase();
+        const cleanTargetAlias = (selectedPostForComments.author_alias || '').trim().toLowerCase().replace(/^@/, '');
+        const targetKeys = Array.from(
+          new Set([cleanTargetId, cleanTargetAlias, cleanTargetAlias ? `@${cleanTargetAlias}` : ''].filter(Boolean))
+        );
 
-        // 2. Broadcast to global wall events channel (guarantees delivery regardless of pagination/device/channel key)
-        const wallChan = supabase.channel('capitalk_global_wall_events');
-        wallChan.send({
-          type: 'broadcast',
-          event: 'FREEDOM_WALL_COMMENT',
-          payload: {
-            postId: selectedPostForComments.id,
-            actorAlias: newComment.author_alias,
-            actorUsername,
-            actorAvatar,
-            actorDept: newComment.department,
-            messageSnippet: selectedPostForComments.message.slice(0, 60),
-            commentText: newComment.message.slice(0, 60),
-            commenterId: currentUser ? currentUser.id : 'guest',
-            targetAuthorId: selectedPostForComments.author_id,
-            targetAuthorAlias: selectedPostForComments.author_alias,
-          },
-        }).then(() => {}, () => {});
-
-        supabase.from('notifications').insert({
-          id: 'notif_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        await setDoc(doc(db, COLLECTIONS.NOTIFICATIONS, notifId), {
+          id: notifId,
           target_user_id: targetUserId,
+          target_keys: targetKeys,
           post_id: selectedPostForComments.id,
           type: 'comment',
           actor_alias: newComment.author_alias,
+          actor_username: actorUsername,
+          actor_avatar: actorAvatar,
           actor_department: newComment.department,
           message_snippet: selectedPostForComments.message.slice(0, 60),
           comment_text: newComment.message.slice(0, 60),
           read: false,
-        }).then(() => {}, () => {});
+          created_at: new Date().toISOString(),
+        }).catch(() => {});
       } catch (e) {}
     }
   };
@@ -1010,6 +895,7 @@ export const FreedomWall: React.FC = () => {
       const matchDept = departmentFilter === 'all' || post.department === departmentFilter;
       const matchQuery =
         !searchQuery.trim() ||
+        (post.title && post.title.toLowerCase().includes(searchQuery.toLowerCase())) ||
         post.message.toLowerCase().includes(searchQuery.toLowerCase()) ||
         post.author_alias.toLowerCase().includes(searchQuery.toLowerCase()) ||
         post.department.toLowerCase().includes(searchQuery.toLowerCase());
@@ -1107,9 +993,9 @@ export const FreedomWall: React.FC = () => {
       if (el) {
         clearInterval(scrollInterval);
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.classList.add('ring-4', 'ring-[#701a31]', 'shadow-[0_0_35px_rgba(112,26,49,0.8)]', 'scale-[1.03]', 'transition-all', 'duration-500');
+        el.classList.add('ring-2', 'ring-[#8ed462]', 'scale-[1.02]', 'transition-all', 'duration-500');
         setTimeout(() => {
-          el.classList.remove('ring-4', 'ring-[#701a31]', 'shadow-[0_0_35px_rgba(112,26,49,0.8)]', 'scale-[1.03]');
+          el.classList.remove('ring-2', 'ring-[#8ed462]', 'scale-[1.02]');
           setTargetPostId(null);
         }, 4000);
       } else if (pollCount >= maxPolls) {
@@ -1145,7 +1031,7 @@ export const FreedomWall: React.FC = () => {
       : isPostAdmin
       ? '#701a31'
       : isDarkMode
-      ? '#18181b'
+      ? '#1e1f1c'
       : '#ffffff';
     const isDark = isColorDark(cardBgColor);
 
@@ -1159,19 +1045,19 @@ export const FreedomWall: React.FC = () => {
             handleTogglePlaySong(post);
           }
         }}
-        className={`sm:rounded-xl shadow-xs border-y sm:border overflow-visible relative transition-all duration-200 ${
+        className={`rounded-[20px] sm:rounded-[28px] border overflow-visible relative transition-colors duration-200 ${
           post.song_title ? 'cursor-pointer' : ''
         } ${
           isDark
-            ? 'border-white/10 dark:border-[#27272a] text-white shadow-md'
-            : 'border-[#e4e6eb] text-[#050505]'
-        } ${isPinned ? 'ring-2 ring-amber-400/90' : ''}`}
+            ? 'border-white/15 text-white'
+            : 'border-[var(--border-hairline)] text-[#2c2e2a]'
+        } ${isPinned ? 'ring-2 ring-[#8ed462]' : ''}`}
       >
         {/* Pending Note Banner with 1-Click Approve Button for Admin */}
         {post.status === 'pending' && (
-          <div className="bg-amber-500/20 border-b border-amber-500/30 px-3.5 py-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-              <Clock className="w-3.5 h-3.5 animate-pulse text-amber-700" />
+          <div className="bg-[#f5e211]/25 border-b border-[var(--border-hairline)] px-4 py-2 flex items-center justify-between gap-2 rounded-t-[20px] sm:rounded-t-[28px]">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-[#2c2e2a] dark:text-[#fffdf6]">
+              <Clock className="w-3.5 h-3.5 animate-pulse" />
               <span>Pending Review</span>
             </div>
             {isAdminUser && (
@@ -1181,7 +1067,7 @@ export const FreedomWall: React.FC = () => {
                   e.stopPropagation();
                   approveFreedomPost(post.id);
                 }}
-                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs rounded-full shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                className="btn-pill-grass px-3.5 py-1 text-xs flex items-center gap-1.5 cursor-pointer"
                 title="Approve note to make it visible to all students"
               >
                 <CheckCircle className="w-3.5 h-3.5" />
@@ -1192,7 +1078,7 @@ export const FreedomWall: React.FC = () => {
         )}
 
         {/* Post Header */}
-        <div className="p-3.5 pb-2.5 flex items-center justify-between">
+        <div className="p-4 pb-2.5 flex items-center justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
             {/* Profile Avatar */}
             <button
@@ -1212,14 +1098,14 @@ export const FreedomWall: React.FC = () => {
                 src={post.author_avatar || getAvatarForPseudonym(post.author_alias || 'Anon')}
                 alt={post.author_alias}
                 className={`w-10 h-10 rounded-full border object-cover group-hover/avatar:scale-105 transition-transform ${
-                  isDark ? 'border-white/40 bg-white/10' : 'border-[#e4e6eb] bg-[#f0f2f5]'
+                  isDark ? 'border-white/40 bg-white/10' : 'border-black/15 bg-black/5'
                 }`}
                 onError={(e) => {
                   (e.target as HTMLElement).setAttribute('src', getAvatarForPseudonym(post.author_alias || 'Anon'));
                 }}
               />
               {isPostAdmin && (
-                <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#1877f2] border-2 border-white flex items-center justify-center text-[9px] text-white font-bold" title="Official Admin">
+                <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#2ba0ff] border border-white flex items-center justify-center text-[9px] text-[#2c2e2a] font-medium" title="Official Admin">
                   ✓
                 </div>
               )}
@@ -1237,31 +1123,31 @@ export const FreedomWall: React.FC = () => {
                     is_admin: isPostAdmin,
                     author_id: post.author_id,
                   })}
-                  className={`font-bold text-[14.5px] hover:underline cursor-pointer truncate max-w-[170px] sm:max-w-[240px] text-left leading-tight ${
-                    isDark ? 'text-white' : 'text-[#050505]'
+                  className={`font-medium text-[14.5px] hover:underline cursor-pointer truncate max-w-[170px] sm:max-w-[240px] text-left leading-tight ${
+                    isDark ? 'text-white' : 'text-[#2c2e2a]'
                   }`}
                 >
                   {post.author_alias || 'Anon Student'}
                 </button>
 
                 {isPinned && (
-                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full uppercase tracking-wider shrink-0 flex items-center gap-1 border ${
-                    isDark ? 'bg-white/20 text-white border-white/30' : 'bg-[#ffc900]/30 text-amber-950 border-amber-300'
+                  <span className={`px-2 py-0.5 text-[10px] font-medium rounded-full uppercase tracking-wider shrink-0 flex items-center gap-1 border ${
+                    isDark ? 'bg-white/20 text-white border-white/30' : 'bg-[#f5e211]/35 text-[#2c2e2a] border-[#2c2e2a]/20'
                   }`}>
                     <Pin className="w-2.5 h-2.5 fill-current" />
                     Pinned
                   </span>
                 )}
                 {isPostAdmin && !isPinned && (
-                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full uppercase tracking-wider shrink-0 border ${
+                  <span className={`px-2 py-0.5 text-[10px] font-medium rounded-full uppercase tracking-wider shrink-0 border ${
                     isDark ? 'bg-white/20 text-white border-white/30' : 'bg-[#701a31]/10 text-[#701a31] border-[#701a31]/30'
                   }`}>
                     Official
                   </span>
                 )}
                 {isMyPost && !isPinned && !isPostAdmin && (
-                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full uppercase tracking-wider shrink-0 border ${
-                    isDark ? 'bg-white/20 text-white border-white/30' : 'bg-black/5 text-[#050505] border-black/10'
+                  <span className={`px-2 py-0.5 text-[10px] font-medium rounded-full uppercase tracking-wider shrink-0 border ${
+                    isDark ? 'bg-white/20 text-white border-white/30' : 'bg-black/5 text-[#2c2e2a] border-black/15'
                   }`}>
                     You
                   </span>
@@ -1269,7 +1155,7 @@ export const FreedomWall: React.FC = () => {
               </div>
 
               <div className={`flex items-center gap-1 text-[12px] leading-tight mt-0.5 ${
-                isDark ? 'text-white/80' : 'text-[#65676b]'
+                isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'
               }`}>
                 {!isPostAdmin && post.department && (
                   <>
@@ -1284,7 +1170,7 @@ export const FreedomWall: React.FC = () => {
             </div>
           </div>
 
-          {/* Header Right Actions: Instant Approve Button + 3-Dots More Options Menu */}
+          {/* Header Right Actions: 3-Dots More Options Menu */}
           <div className="flex items-center gap-1.5 shrink-0">
             <div className="relative shrink-0">
               <button
@@ -1293,7 +1179,7 @@ export const FreedomWall: React.FC = () => {
                 className={`p-1.5 rounded-full transition-colors cursor-pointer ${
                   isDark
                     ? 'text-white/80 hover:text-white hover:bg-white/15'
-                    : 'text-[#65676b] hover:text-[#050505] hover:bg-black/5'
+                    : 'text-[#2c2e2a]/70 hover:text-[#2c2e2a] hover:bg-black/5'
                 }`}
                 title="Post options"
               >
@@ -1306,7 +1192,7 @@ export const FreedomWall: React.FC = () => {
                     className="fixed inset-0 z-40"
                     onClick={() => setOpenActionMenuPostId(null)}
                   />
-                  <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-[#e4e6eb] rounded-xl shadow-lg z-50 py-1 text-xs font-semibold animate-in fade-in zoom-in-95 duration-100 overflow-hidden text-[#050505]">
+                  <div className="absolute right-0 top-full mt-1 w-44 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] z-50 py-1.5 text-xs font-medium animate-in fade-in zoom-in-95 duration-100 overflow-hidden text-[var(--text-ink)]">
                     {isAdminUser && post.status === 'pending' && (
                       <button
                         type="button"
@@ -1314,7 +1200,7 @@ export const FreedomWall: React.FC = () => {
                           setOpenActionMenuPostId(null);
                           approveFreedomPost(post.id);
                         }}
-                        className="w-full px-3 py-2 text-left hover:bg-[#f0f2f5] text-emerald-600 flex items-center gap-2 cursor-pointer"
+                        className="w-full px-3.5 py-2 text-left hover:bg-[var(--surface-sandstone)] text-[#2c2e2a] dark:text-[#8ed462] flex items-center gap-2 cursor-pointer"
                       >
                         <CheckCircle className="w-3.5 h-3.5" />
                         <span>Approve Note</span>
@@ -1328,7 +1214,7 @@ export const FreedomWall: React.FC = () => {
                           setOpenActionMenuPostId(null);
                           togglePinFreedomPost(post.id);
                         }}
-                        className="w-full px-3 py-2 text-left hover:bg-[#f0f2f5] text-[#050505] flex items-center gap-2 cursor-pointer"
+                        className="w-full px-3.5 py-2 text-left hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)] flex items-center gap-2 cursor-pointer"
                       >
                         <Pin className="w-3.5 h-3.5" />
                         <span>{isPinned ? 'Unpin from Top' : 'Pin to Top'}</span>
@@ -1341,7 +1227,7 @@ export const FreedomWall: React.FC = () => {
                         setOpenActionMenuPostId(null);
                         setSelectedPostForReport(post);
                       }}
-                      className="w-full px-3 py-2 text-left hover:bg-[#f0f2f5] text-[#65676b] hover:text-[#050505] flex items-center gap-2 cursor-pointer"
+                      className="w-full px-3.5 py-2 text-left hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)] flex items-center gap-2 cursor-pointer"
                     >
                       <Flag className="w-3.5 h-3.5" />
                       <span>Report Note</span>
@@ -1354,7 +1240,7 @@ export const FreedomWall: React.FC = () => {
                           setOpenActionMenuPostId(null);
                           setSelectedPostForDelete(post);
                         }}
-                        className="w-full px-3 py-2 text-left hover:bg-rose-50 text-rose-600 flex items-center gap-2 cursor-pointer border-t border-gray-100"
+                        className="w-full px-3.5 py-2 text-left hover:bg-[var(--color-danger-bg)] text-[var(--color-danger-ink)] flex items-center gap-2 cursor-pointer border-t border-[var(--border-hairline)]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Delete Note</span>
@@ -1367,12 +1253,49 @@ export const FreedomWall: React.FC = () => {
           </div>
         </div>
 
-        {/* Post Message Body */}
-        <div className={`px-3.5 sm:px-4 pb-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-          isDark ? 'text-white' : 'text-[#050505]'
-        }`}>
-          {post.message}
-        </div>
+        {/* Post Title & Message Body */}
+        {(() => {
+          const wordCount = countWords(post.message || '');
+          const isLongPost = wordCount > 90;
+          const isExpanded = Boolean(expandedPostIds[post.id]);
+          return (
+            <div className="px-4 pb-2.5">
+              {post.title && (
+                <h3 className={`text-base sm:text-lg font-medium leading-snug mb-1.5 break-words ${
+                  isDark ? 'text-white' : 'text-[#2c2e2a]'
+                }`}>
+                  {post.title}
+                </h3>
+              )}
+              <div
+                id={`freedom-post-body-${post.id}`}
+                className={`text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                  !isExpanded && isLongPost ? 'line-clamp-6' : ''
+                } ${isDark ? 'text-white' : 'text-[#2c2e2a]'}`}
+              >
+                {post.message}
+              </div>
+              {isLongPost && (
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  aria-controls={`freedom-post-body-${post.id}`}
+                  onClick={() =>
+                    setExpandedPostIds((prev) => ({
+                      ...prev,
+                      [post.id]: !prev[post.id],
+                    }))
+                  }
+                  className={`mt-1 text-xs font-medium underline underline-offset-2 cursor-pointer ${
+                    isDark ? 'text-[#f5e211] hover:text-white' : 'text-[#701a31] hover:text-[#2c2e2a]'
+                  }`}
+                >
+                  {isExpanded ? 'Show less' : `Read more (${wordCount} words)`}
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Dedicated / Attached Song Disk Player */}
         {post.song_title && (
@@ -1393,19 +1316,19 @@ export const FreedomWall: React.FC = () => {
 
         {/* Attached Image / Animated GIF Media */}
         {post.image_url && (
-          <div className={`relative w-full bg-[#1c1e21] overflow-hidden select-none border-y ${
-            isDark ? 'border-white/20' : 'border-[#e4e6eb]'
+          <div className={`relative w-full bg-[#171815] overflow-hidden select-none border-y ${
+            isDark ? 'border-white/20' : 'border-black/10'
           }`}>
             <img
               src={post.image_url}
               alt="Campus Note Attachment"
-              className="w-full h-auto object-contain max-h-[540px] mx-auto block cursor-pointer transition-transform duration-200 hover:opacity-95"
+              className="w-full h-auto object-contain max-h-[540px] mx-auto block cursor-pointer transition-opacity duration-200 hover:opacity-95"
               onClick={() => setZoomedImage(post.image_url || null)}
               loading="lazy"
               draggable={false}
             />
             {post.image_type === 'gif' && (
-              <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/80 text-white text-[10px] font-bold rounded-md uppercase tracking-wider pointer-events-none backdrop-blur-xs">
+              <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-[#2c2e2a]/90 text-white text-[10px] font-medium rounded-full uppercase tracking-wider pointer-events-none">
                 GIF
               </span>
             )}
@@ -1420,18 +1343,18 @@ export const FreedomWall: React.FC = () => {
           const hasUserVoted = !!userVotedOption;
 
           return (
-            <div className={`mx-3.5 sm:mx-4 my-2.5 p-3 rounded-xl border ${
-              isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-[#f0f2f5]/60 border-[#e4e6eb] text-[#050505]'
+            <div className={`mx-4 my-2.5 p-3 rounded-[20px] border ${
+              isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-[#fffdf6]/75 border-black/10 text-[#2c2e2a]'
             }`}>
               <div className="flex items-center justify-between gap-2 mb-2">
-                <span className={`text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 truncate ${
-                  isDark ? 'text-white/90' : 'text-[#65676b]'
+                <span className={`text-[11px] font-medium uppercase tracking-wider flex items-center gap-1.5 truncate ${
+                  isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'
                 }`}>
-                  <BarChart2 className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#1877f2]'}`} />
+                  <BarChart2 className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#2ba0ff]'}`} />
                   <span className="truncate">{post.poll_question || 'Campus Poll'}</span>
                 </span>
-                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 border ${
-                  isDark ? 'bg-white/20 text-white border-white/30' : 'bg-white text-[#65676b] border-[#e4e6eb]'
+                <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 border ${
+                  isDark ? 'bg-white/20 text-white border-white/30' : 'bg-white text-[#2c2e2a]/75 border-black/10'
                 }`}>
                   {hasUserVoted ? `${totalVotes} ${totalVotes === 1 ? 'vote' : 'votes'}` : 'Tap option to vote'}
                 </span>
@@ -1448,14 +1371,14 @@ export const FreedomWall: React.FC = () => {
                       key={opt.id}
                       type="button"
                       onClick={() => voteFreedomPoll(post.id, opt.id)}
-                      className={`w-full relative text-left p-2 rounded-lg border transition-all overflow-hidden cursor-pointer ${
+                      className={`w-full relative text-left px-3 py-2 rounded-full border transition-colors overflow-hidden cursor-pointer ${
                         isMySelection
                           ? isDark
-                            ? 'bg-white/30 border-white text-white font-bold ring-1 ring-white'
-                            : 'bg-blue-50 border-[#1877f2] ring-1 ring-[#1877f2] text-[#050505]'
+                            ? 'bg-white/25 border-white text-white font-medium'
+                            : 'bg-[#8ed462]/25 border-[#8ed462] text-[#2c2e2a] font-medium'
                           : isDark
                           ? 'bg-white/15 hover:bg-white/25 border-white/20 text-white'
-                          : 'bg-white hover:bg-gray-50 border-[#e4e6eb] text-[#050505]'
+                          : 'bg-white hover:bg-[#f5f1e4] border-black/10 text-[#2c2e2a]'
                       }`}
                     >
                       {/* Progress Bar Fill */}
@@ -1463,26 +1386,26 @@ export const FreedomWall: React.FC = () => {
                         <div
                           className={`absolute top-0 bottom-0 left-0 transition-all duration-500 ${
                             isMySelection
-                              ? isDark ? 'bg-white/40' : 'bg-[#1877f2]/20'
-                              : isDark ? 'bg-white/20' : 'bg-gray-200/70'
+                              ? isDark ? 'bg-white/30' : 'bg-[#8ed462]/35'
+                              : isDark ? 'bg-white/15' : 'bg-black/5'
                           }`}
                           style={{ width: `${percentage}%` }}
                         />
                       )}
 
-                      <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-semibold">
+                      <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-medium">
                         <div className="flex items-center gap-1.5 truncate">
-                          {isMySelection && <CheckCircle className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#1877f2]'}`} />}
+                          {isMySelection && <CheckCircle className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#2c2e2a]'}`} />}
                           <span className="truncate">{opt.text}</span>
                         </div>
 
                         {hasUserVoted ? (
-                          <div className="flex items-center gap-1 shrink-0 text-[11px] font-bold">
+                          <div className="flex items-center gap-1 shrink-0 text-[11px] font-medium">
                             <span>{percentage}%</span>
-                            <span className={`font-normal text-[10px] ${isDark ? 'text-white/80' : 'text-[#65676b]'}`}>({optVotes})</span>
+                            <span className={`font-normal text-[10px] ${isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'}`}>({optVotes})</span>
                           </div>
                         ) : (
-                          <div className={`shrink-0 text-[10px] font-bold uppercase ${isDark ? 'text-white' : 'text-[#1877f2]'}`}>
+                          <div className={`shrink-0 text-[10px] font-medium uppercase ${isDark ? 'text-white' : 'text-[#2c2e2a]'}`}>
                             Vote
                           </div>
                         )}
@@ -1492,11 +1415,11 @@ export const FreedomWall: React.FC = () => {
                 })}
               </div>
               {hasUserVoted ? (
-                <p className={`text-[10px] font-bold text-center mt-1.5 ${isDark ? 'text-white' : 'text-[#1877f2]'}`}>
+                <p className={`text-[10px] font-medium text-center mt-1.5 ${isDark ? 'text-white' : 'text-[#2c2e2a]'}`}>
                   ✓ You voted in this poll
                 </p>
               ) : (
-                <p className={`text-[10px] text-center mt-1.5 italic ${isDark ? 'text-white/80' : 'text-[#65676b]'}`}>
+                <p className={`text-[10px] text-center mt-1.5 italic ${isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'}`}>
                   Vote to reveal results
                 </p>
               )}
@@ -1505,8 +1428,8 @@ export const FreedomWall: React.FC = () => {
         })()}
 
         {/* Post Metrics Bar */}
-        <div className={`px-3.5 py-2 flex items-center justify-between text-[13px] border-t ${
-          isDark ? 'border-white/15 text-white/80' : 'border-black/10 text-[#65676b]'
+        <div className={`px-4 py-2 flex items-center justify-between text-[13px] border-t ${
+          isDark ? 'border-white/15 text-white/80' : 'border-black/10 text-[#2c2e2a]/70'
         }`}>
           <button
             type="button"
@@ -1514,7 +1437,7 @@ export const FreedomWall: React.FC = () => {
             className="flex items-center gap-1.5 hover:underline cursor-pointer text-left"
           >
             {renderStackedReactionBadges(hasLiked, post.likes_count)}
-            <span className={`font-medium text-[11px] ${isDark ? 'text-white/90' : 'text-[#65676b]'}`}>
+            <span className={`font-medium text-[11px] ${isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'}`}>
               {post.likes_count > 0 ? `${post.likes_count} ${post.likes_count === 1 ? 'reaction' : 'reactions'}` : 'Be the first to react'}
             </span>
           </button>
@@ -1522,14 +1445,14 @@ export const FreedomWall: React.FC = () => {
           <button
             type="button"
             onClick={() => openCommentsModal(post)}
-            className={`hover:underline cursor-pointer font-medium text-[11px] ${isDark ? 'text-white/90' : 'text-[#65676b]'}`}
+            className={`hover:underline cursor-pointer font-medium text-[11px] ${isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'}`}
           >
             {commentsCount} {commentsCount === 1 ? 'comment' : 'comments'}
           </button>
         </div>
 
         {/* Action Buttons Bar (Like / Comment) */}
-        <div className={`px-2 py-1 flex items-center justify-between border-t ${
+        <div className={`px-2 py-1.5 flex items-center justify-between border-t ${
           isDark ? 'border-white/15' : 'border-black/10'
         }`}>
           {/* Like Button */}
@@ -1541,14 +1464,14 @@ export const FreedomWall: React.FC = () => {
             onTouchStart={() => handleHeartPressStart(post)}
             onTouchEnd={(e) => { e.preventDefault(); handleHeartPressEnd(post); }}
             onContextMenu={(e) => { e.preventDefault(); setReactorsPost(post); }}
-            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 text-[13.5px] font-bold transition-colors cursor-pointer select-none ${
+            className={`flex-1 py-1.5 rounded-full flex items-center justify-center gap-1.5 text-[13.5px] font-medium transition-colors cursor-pointer select-none ${
               hasLiked
                 ? isDark
-                  ? 'text-rose-300 hover:bg-white/10'
-                  : 'text-[#f33e5b] hover:bg-black/5'
+                  ? 'text-[#ff705d] hover:bg-white/10'
+                  : 'text-[#701a31] hover:bg-black/5'
                 : isDark
                 ? 'text-white/80 hover:bg-white/10 hover:text-white'
-                : 'text-[#65676b] hover:bg-black/5 hover:text-[#050505]'
+                : 'text-[#2c2e2a]/75 hover:bg-black/5 hover:text-[#2c2e2a]'
             }`}
             title="Tap to like · Hold to see who liked"
           >
@@ -1570,10 +1493,10 @@ export const FreedomWall: React.FC = () => {
           <button
             type="button"
             onClick={() => openCommentsModal(post)}
-            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 text-[13.5px] font-bold transition-colors cursor-pointer select-none ${
+            className={`flex-1 py-1.5 rounded-full flex items-center justify-center gap-1.5 text-[13.5px] font-medium transition-colors cursor-pointer select-none ${
               isDark
                 ? 'text-white/80 hover:bg-white/10 hover:text-white'
-                : 'text-[#65676b] hover:bg-black/5 hover:text-[#050505]'
+                : 'text-[#2c2e2a]/75 hover:bg-black/5 hover:text-[#2c2e2a]'
             }`}
           >
             <FbCommentSvg className="w-4 h-4" />
@@ -1584,11 +1507,11 @@ export const FreedomWall: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#f0f2f5] dark:bg-[#0e0e11] text-[#050505] dark:text-[#f4f4f6] flex flex-col font-sans pb-16 sm:pb-8 pt-2 sm:pt-4 px-0 sm:px-4 transition-colors duration-200">
+    <div className="min-h-screen bg-[var(--surface-canvas)] text-[var(--text-ink)] flex flex-col font-sans pb-20 sm:pb-10 pt-3 sm:pt-5 px-2 sm:px-4 transition-colors duration-200">
       {/* ── Main Feed Column (Matching MidtermSzn max-w-[620px]) ────────────── */}
       <main className="flex-1 max-w-[620px] mx-auto w-full space-y-3 sm:space-y-4">
         {/* ── Prominent "What's on your mind?" Composer Card ──────────────────── */}
-        <div className="px-3 transition-all flex items-center gap-3">
+        <div className="px-1 sm:px-2 transition-colors flex items-center gap-3">
           {/* User Avatar (Outside of the input element) */}
           <button
             type="button"
@@ -1599,7 +1522,7 @@ export const FreedomWall: React.FC = () => {
             <img
               src={currentUser?.avatar_url || (currentUser?.username ? getAvatarForPseudonym(currentUser.username) : '/avatars/coin-left.jpg')}
               alt={currentUser?.username || 'You'}
-              className="w-10 h-10 rounded-full object-cover border border-[#d1d5dc] dark:border-zinc-700 bg-[#3a3b3c] group-hover/avatar:opacity-90 transition-opacity ring-2 ring-transparent group-hover/avatar:ring-[#1877f2]/40"
+              className="w-10 h-10 rounded-full object-cover border border-[var(--border-hairline)] bg-[var(--surface-sandstone)] group-hover/avatar:opacity-90 transition-opacity"
               onError={(e) => {
                 (e.target as HTMLElement).setAttribute('src', getAvatarForPseudonym(currentUser?.username || 'Anon'));
               }}
@@ -1610,37 +1533,37 @@ export const FreedomWall: React.FC = () => {
           <button
             type="button"
             onClick={() => setViewState('add_note')}
-            className="flex-1 bg-[#f0f2f5] dark:bg-[#18181b] hover:bg-[#e4e6eb] dark:hover:bg-zinc-800 border border-[#e4e6eb] dark:border-white/20 hover:border-[#ccd0d5] dark:hover:border-white/30 transition-all rounded-full px-4 py-2.5 text-left text-[#65676b] dark:text-zinc-300 hover:text-black dark:hover:text-white text-[14px] sm:text-[15px] font-medium truncate cursor-pointer flex items-center justify-between gap-2 shadow-2xs group"
+            className="flex-1 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] transition-colors rounded-full px-4 py-2.5 text-left text-[var(--text-muted)] hover:text-[var(--text-ink)] text-[14px] sm:text-[15px] font-medium truncate cursor-pointer flex items-center justify-between gap-2 group"
           >
             <span className="truncate">
               What&apos;s on your mind, {currentUser?.username || 'Capitolian'}?
             </span>
-            <div className="w-7 h-7 rounded-full bg-black dark:bg-white text-white dark:text-black flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
-              <Plus className="w-4 h-4 stroke-[2.5]" />
+            <div className="w-7 h-7 rounded-full bg-[#8ed462] text-[#2c2e2a] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <Plus className="w-4 h-4 stroke-[2.2]" />
             </div>
           </button>
         </div>
 
         {/* ── Filter Tabs & Search Bar ────────────────────────────────────────── */}
-        <div className="p-2 transition-all">
+        <div className="py-1 transition-colors">
           {isSearchExpanded || searchQuery ? (
             <div className="flex items-center gap-2 animate-in fade-in zoom-in-95 duration-150">
               <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-[#65676b] dark:text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   ref={searchInputRef}
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search notes, topics, aliases..."
-                  className="w-full pl-9 pr-8 py-1.5 text-[13px] bg-[#f0f2f5] dark:bg-zinc-800 border border-[#e4e6eb] dark:border-zinc-700 rounded-lg font-medium text-[#050505] dark:text-white placeholder-[#65676b] dark:placeholder-zinc-500 focus:outline-none focus:border-[#1877f2] focus:bg-white dark:focus:bg-zinc-900 transition-colors"
+                  className="w-full ui-input pl-10 pr-8 py-2 text-[13px] rounded-full font-medium"
                   autoFocus
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-ink)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1652,21 +1575,21 @@ export const FreedomWall: React.FC = () => {
                   setSearchQuery('');
                   setIsSearchExpanded(false);
                 }}
-                className="px-3 py-2.5 bg-[#f0f2f5] dark:bg-zinc-800 hover:bg-[#e4e6eb] dark:hover:bg-zinc-700 text-[#050505] dark:text-white text-xs font-bold rounded-lg border border-[#e4e6eb] dark:border-zinc-700 shrink-0 cursor-pointer transition-colors"
+                className="btn-pill-ghost px-3.5 py-2 text-xs shrink-0 cursor-pointer"
               >
                 Cancel
               </button>
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-1.5 overflow-x-auto scrollbar-none">
-              <div className="flex items-center gap-1 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
                 <button
                   type="button"
                   onClick={() => setActiveTab('latest')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer border ${
                     activeTab === 'latest'
-                      ? 'bg-black dark:bg-white text-white dark:text-black shadow-xs'
-                      : 'text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white hover:bg-[#f0f2f5] dark:hover:bg-zinc-800'
+                      ? 'bg-[#8ed462] text-[#2c2e2a] border-[#8ed462]'
+                      : 'text-[var(--text-muted)] border-transparent hover:text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
                   }`}
                 >
                   <Clock className="w-3.5 h-3.5" />
@@ -1675,22 +1598,22 @@ export const FreedomWall: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab('trending')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer border ${
                     activeTab === 'trending'
-                      ? 'bg-black dark:bg-white text-white dark:text-black shadow-xs'
-                      : 'text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white hover:bg-[#f0f2f5] dark:hover:bg-zinc-800'
+                      ? 'bg-[#8ed462] text-[#2c2e2a] border-[#8ed462]'
+                      : 'text-[var(--text-muted)] border-transparent hover:text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
                   }`}
                 >
-                  <Flame className={`w-3.5 h-3.5 ${activeTab === 'trending' ? 'text-amber-300 dark:text-amber-500' : 'text-[#f7b125]'}`} />
+                  <Flame className={`w-3.5 h-3.5 ${activeTab === 'trending' ? 'text-[#2c2e2a]' : 'text-[#ff705d]'}`} />
                   <span>Trending</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('my_notes')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer border ${
                     activeTab === 'my_notes'
-                      ? 'bg-black dark:bg-white text-white dark:text-black shadow-xs'
-                      : 'text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white hover:bg-[#f0f2f5] dark:hover:bg-zinc-800'
+                      ? 'bg-[#8ed462] text-[#2c2e2a] border-[#8ed462]'
+                      : 'text-[var(--text-muted)] border-transparent hover:text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
                   }`}
                 >
                   <span>Your notes</span>
@@ -1701,10 +1624,10 @@ export const FreedomWall: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setActiveTab('pending')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer border ${
                       activeTab === 'pending'
-                        ? 'bg-amber-600 text-white shadow-xs'
-                        : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/40 border border-amber-300 dark:border-amber-700'
+                        ? 'bg-[#f5e211] text-[#2c2e2a] border-[#f5e211]'
+                        : 'text-[var(--text-ink)] bg-[var(--surface-sandstone)] hover:bg-[#f5e211]/25 border-[var(--border-hairline)]'
                     }`}
                   >
                     <Clock className="w-3.5 h-3.5" />
@@ -1713,15 +1636,16 @@ export const FreedomWall: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto">
                 <button
                   type="button"
                   onClick={() => {
                     setIsSearchExpanded(true);
                     setTimeout(() => searchInputRef.current?.focus(), 50);
                   }}
-                  className="px-2.5 py-1.5 bg-[#f0f2f5] dark:bg-zinc-800 hover:bg-[#e4e6eb] dark:hover:bg-zinc-700 text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer rounded-lg"
+                  className="p-2 sm:px-3 sm:py-1.5 bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-ink)] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer rounded-full"
                   title="Search campus notes"
+                  aria-label="Search campus notes"
                 >
                   <Search className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Search</span>
@@ -1730,17 +1654,17 @@ export const FreedomWall: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowDeptModal(true)}
-                  className={`p-2 rounded-lg text-xs font-bold flex items-center justify-center transition-colors cursor-pointer relative ${
+                  className={`p-2 rounded-full text-xs font-medium flex items-center justify-center transition-colors cursor-pointer relative border ${
                     departmentFilter !== 'all'
-                      ? 'bg-black dark:bg-white text-white dark:text-black border-black'
-                      : 'bg-[#f0f2f5] dark:bg-zinc-800 hover:bg-[#e4e6eb] dark:hover:bg-zinc-700 text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white'
+                      ? 'bg-[#8ed462] text-[#2c2e2a] border-[#8ed462]'
+                      : 'bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)] border-[var(--border-hairline)]'
                   }`}
                   title={departmentFilter === 'all' ? 'Filter by department' : `Filtering by ${departmentFilter.replace('College of ', '')}`}
                   aria-label="Filter by department"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   {departmentFilter !== 'all' && (
-                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900 bg-rose-500" />
+                    <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--surface-canvas)] bg-[#701a31]" />
                   )}
                 </button>
               </div>
@@ -1749,83 +1673,80 @@ export const FreedomWall: React.FC = () => {
         </div>
 
         {/* Minimalist Department Filter Modal */}
-        {showDeptModal && (
-          <div
-            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-2xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
-            onClick={() => setShowDeptModal(false)}
-          >
-            <div
-              className="bg-white dark:bg-[#18181b] border border-[#e4e6eb] dark:border-zinc-800 rounded-2xl max-w-sm w-full p-4 sm:p-5 shadow-2xl animate-in zoom-in-95 duration-150 flex flex-col font-sans text-[#050505] dark:text-white max-h-[85vh] overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
+        <ModalShell
+          isOpen={showDeptModal}
+          onClose={() => setShowDeptModal(false)}
+          ariaLabel="Filter by Department"
+          variant="center"
+          className="max-w-sm w-full p-5 sm:p-6 flex flex-col max-h-[85vh] overflow-hidden"
+        >
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)] shrink-0">
+            <h3 className="text-sm sm:text-base font-medium text-[var(--text-ink)]">
+              Filter by Department
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowDeptModal(false)}
+              className="p-1.5 rounded-full hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)] transition-colors cursor-pointer"
+              aria-label="Close department filter"
             >
-              <div className="flex items-center justify-between pb-3 border-b border-[#e4e6eb] dark:border-zinc-800 shrink-0">
-                <h3 className="text-sm sm:text-base font-bold text-[#050505] dark:text-white">
-                  Filter by Department
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowDeptModal(false)}
-                  className="p-1 rounded-full hover:bg-[#f0f2f5] dark:hover:bg-zinc-800 text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-              <div className="overflow-y-auto py-2 space-y-1 custom-scrollbar pr-1 flex-1">
-                {/* All Departments Option */}
+          <div className="overflow-y-auto py-2.5 space-y-1 custom-scrollbar pr-1 flex-1">
+            {/* All Departments Option */}
+            <button
+              type="button"
+              onClick={() => {
+                setDepartmentFilter('all');
+                setShowDeptModal(false);
+              }}
+              className={`w-full px-3.5 py-2.5 rounded-full text-xs font-medium transition-colors flex items-center justify-between text-left cursor-pointer ${
+                departmentFilter === 'all'
+                  ? 'bg-[#8ed462] text-[#2c2e2a]'
+                  : 'bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)]'
+              }`}
+            >
+              <span>All Departments</span>
+              {departmentFilter === 'all' && <Check className="w-4 h-4 text-[#2c2e2a]" />}
+            </button>
+
+            {/* Individual Departments */}
+            {CU_DEPARTMENTS.map((dept) => {
+              const isSelected = departmentFilter === dept;
+              return (
                 <button
+                  key={dept}
                   type="button"
                   onClick={() => {
-                    setDepartmentFilter('all');
+                    setDepartmentFilter(dept);
                     setShowDeptModal(false);
                   }}
-                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center justify-between text-left cursor-pointer ${
-                    departmentFilter === 'all'
-                      ? 'bg-[#1877f2] text-white'
-                      : 'bg-white dark:bg-[#18181b] hover:bg-[#f0f2f5] dark:hover:bg-zinc-800 text-[#050505] dark:text-white'
+                  className={`w-full px-3.5 py-2.5 rounded-full text-xs font-medium transition-colors flex items-center justify-between text-left cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#8ed462] text-[#2c2e2a]'
+                      : 'bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)]'
                   }`}
                 >
-                  <span>All Departments</span>
-                  {departmentFilter === 'all' && <Check className="w-4 h-4 text-white" />}
+                  <span>{dept.replace('College of ', '')}</span>
+                  {isSelected && <Check className="w-4 h-4 text-[#2c2e2a]" />}
                 </button>
-
-                {/* Individual Departments */}
-                {CU_DEPARTMENTS.map((dept) => {
-                  const isSelected = departmentFilter === dept;
-                  return (
-                    <button
-                      key={dept}
-                      type="button"
-                      onClick={() => {
-                        setDepartmentFilter(dept);
-                        setShowDeptModal(false);
-                      }}
-                      className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center justify-between text-left cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#1877f2] text-white'
-                          : 'bg-white dark:bg-[#18181b] hover:bg-[#f0f2f5] dark:hover:bg-zinc-800 text-[#050505] dark:text-white'
-                      }`}
-                    >
-                      <span>{dept.replace('College of ', '')}</span>
-                      {isSelected && <Check className="w-4 h-4 text-white" />}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+              );
+            })}
           </div>
-        )}
+        </ModalShell>
 
         {/* ── Feed Content List ───────────────────────────────────────────────── */}
         {filteredPosts.length === 0 ? (
-          <div className="text-center py-10 sm:py-16 bg-white border-y sm:border border-[#e4e6eb] sm:rounded-xl p-5 sm:p-8 shadow-xs">
-            <div className="w-12 h-12 rounded-full bg-[#f0f2f5] border border-[#e4e6eb] flex items-center justify-center mx-auto mb-3 text-xl">
+          <div className="text-center py-12 sm:py-16 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[28px] sm:rounded-[50px] p-6 sm:p-8">
+            <div className="w-12 h-12 rounded-full bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] flex items-center justify-center mx-auto mb-3 text-xl">
               📝
             </div>
-            <h3 className="text-base sm:text-lg font-bold text-[#050505]">
+            <h3 className="text-base sm:text-lg font-medium text-[var(--text-ink)]">
               {activeTab === 'my_notes' ? 'No Created Notes Yet' : 'No Campus Notes Found'}
             </h3>
-            <p className="text-xs text-[#65676b] mt-1 max-w-sm mx-auto leading-relaxed">
+            <p className="text-xs text-[var(--text-muted)] mt-1.5 max-w-sm mx-auto leading-relaxed">
               {activeTab === 'my_notes'
                 ? "You haven't posted any notes on the Campus Wall yet. Click below to share your first confession or thought!"
                 : searchQuery || departmentFilter !== 'all'
@@ -1835,7 +1756,7 @@ export const FreedomWall: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewState('add_note')}
-              className="mt-4 px-4 py-2 bg-[#701a31] hover:bg-[#581527] text-white text-xs font-bold rounded-full shadow-xs transition-all cursor-pointer"
+              className="mt-5 btn-pill-maroon px-5 py-2 text-xs cursor-pointer"
             >
               <span>Share a Note</span>
             </button>
@@ -1847,9 +1768,9 @@ export const FreedomWall: React.FC = () => {
             </div>
 
             {/* ── Minimalist Pagination Controls ─────────────────────────────────── */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white border-y sm:border border-[#e4e6eb] sm:rounded-xl p-3 sm:p-3.5 shadow-xs">
-              <span className="text-xs font-medium text-[#65676b] text-center sm:text-left">
-                Showing <span className="font-bold text-[#050505]">{((currentPage - 1) * NOTES_PER_PAGE) + 1}</span> - <span className="font-bold text-[#050505]">{Math.min(currentPage * NOTES_PER_PAGE, filteredPosts.length)}</span> of <span className="font-bold text-[#050505]">{filteredPosts.length}</span> notes
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] sm:rounded-[28px] p-3.5 sm:p-4">
+              <span className="text-xs font-normal text-[var(--text-muted)] text-center sm:text-left">
+                Showing <span className="font-medium text-[var(--text-ink)]">{((currentPage - 1) * NOTES_PER_PAGE) + 1}</span> - <span className="font-medium text-[var(--text-ink)]">{Math.min(currentPage * NOTES_PER_PAGE, filteredPosts.length)}</span> of <span className="font-medium text-[var(--text-ink)]">{filteredPosts.length}</span> notes
               </span>
 
               <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-0.5">
@@ -1857,7 +1778,7 @@ export const FreedomWall: React.FC = () => {
                   type="button"
                   onClick={() => handlePageChange(currentPage - 1)}
                   disabled={currentPage <= 1}
-                  className="w-8 h-8 rounded-lg border border-[#e4e6eb] font-bold text-xs flex items-center justify-center transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white hover:bg-[#f0f2f5] text-[#050505] active:scale-95 shadow-2xs shrink-0 cursor-pointer"
+                  className="w-8 h-8 rounded-full border border-[var(--border-hairline)] font-medium text-xs flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)] shrink-0 cursor-pointer"
                   title="Previous Page (<)"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -1873,12 +1794,12 @@ export const FreedomWall: React.FC = () => {
                         type="button"
                         onClick={() => !isDisabled && handlePageChange(pageNum)}
                         disabled={isDisabled}
-                        className={`w-8 h-8 rounded-lg text-xs font-bold transition-all border flex items-center justify-center cursor-pointer ${
+                        className={`w-8 h-8 rounded-full text-xs font-medium transition-colors border flex items-center justify-center cursor-pointer ${
                           isCurrent
-                            ? 'bg-[#1877f2] text-white border-[#1877f2] shadow-xs'
+                            ? 'bg-[#8ed462] text-[#2c2e2a] border-[#8ed462]'
                             : isDisabled
-                            ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-40'
-                            : 'bg-white text-[#050505] border-[#e4e6eb] hover:bg-[#f0f2f5] active:scale-95'
+                            ? 'bg-[var(--surface-sandstone)] text-[var(--text-muted)] border-[var(--border-hairline)] cursor-not-allowed opacity-40'
+                            : 'bg-[var(--surface-card)] text-[var(--text-ink)] border-[var(--border-hairline)] hover:bg-[var(--surface-sandstone)]'
                         }`}
                       >
                         {pageNum}
@@ -1891,48 +1812,63 @@ export const FreedomWall: React.FC = () => {
                   type="button"
                   onClick={() => handlePageChange(currentPage + 1)}
                   disabled={currentPage >= totalPages}
-                  className="w-8 h-8 rounded-lg border border-[#e4e6eb] font-bold text-xs flex items-center justify-center transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white hover:bg-[#f0f2f5] text-[#050505] active:scale-95 shadow-2xs shrink-0 cursor-pointer"
+                  className="w-8 h-8 rounded-full border border-[var(--border-hairline)] font-medium text-xs flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)] shrink-0 cursor-pointer"
                   title="Next Page (>)"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
+
+            {/* ── Load more from Firestore ───────────────────────────────────── */}
+            {hasMoreFreedomPosts && currentPage >= totalPages && (
+              <div className="flex justify-center pt-1 pb-2">
+                <button
+                  type="button"
+                  onClick={() => loadMoreFreedomPosts()}
+                  disabled={isFetchingMoreFreedomPosts}
+                  className="btn-pill-ghost px-5 py-2 text-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {isFetchingMoreFreedomPosts ? 'Loading…' : 'Load more notes'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </main>
 
       {/* ── Threaded Comments Sheet / Modal (Minimalist Facebook-Style) ──────── */}
-      {selectedPostForComments && (
-        <div
-          className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-2xs flex flex-col sm:items-center sm:justify-center animate-in fade-in duration-200"
-          onClick={() => setSelectedPostForComments(null)}
-        >
-          <div
-            className="bg-white dark:bg-[#18181b] sm:rounded-2xl border-t sm:border border-[#e4e6eb] dark:border-zinc-800 w-full max-w-2xl h-[100dvh] sm:h-[85vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <ModalShell
+        isOpen={Boolean(selectedPostForComments)}
+        onClose={() => setSelectedPostForComments(null)}
+        ariaLabel={selectedPostForComments ? `${selectedPostForComments.author_alias}'s Note` : 'Comments'}
+        variant="center"
+        className="p-0 w-full max-w-2xl h-[92dvh] sm:h-[85vh] flex flex-col overflow-hidden"
+      >
+        {selectedPostForComments && (
+          <>
             {/* Modal Header */}
-            <div className="px-4 py-3 border-b border-[#e4e6eb] dark:border-zinc-800 flex items-center justify-between shrink-0 bg-white dark:bg-[#18181b]">
+            <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0 bg-[var(--surface-card)]">
               <div className="flex items-center gap-2.5">
-                <h3 className="font-bold text-base text-[#050505] dark:text-white">
+                <h3 className="font-medium text-base text-[var(--text-ink)]">
                   {selectedPostForComments.author_alias}'s Note
                 </h3>
-                <span className="px-2.5 py-0.5 bg-[#f0f2f5] dark:bg-zinc-800 text-[#65676b] dark:text-zinc-300 text-xs font-semibold rounded-full">
+                <span className="px-2.5 py-0.5 bg-[var(--surface-sandstone)] text-[var(--text-muted)] text-xs font-medium rounded-full">
                   {commentsList.length} {commentsList.length === 1 ? 'comment' : 'comments'}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedPostForComments(null)}
-                className="p-1.5 rounded-full hover:bg-[#f0f2f5] dark:hover:bg-zinc-800 text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white transition-colors cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)] transition-colors cursor-pointer"
+                aria-label="Close comments"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Scrollable Content (Original Note Snippet + Comments Thread) */}
-            <div className="flex-1 overflow-y-auto p-2 sm:p-3 space-y-2 bg-[#f0f2f5] dark:bg-[#0e0e11]">
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 bg-[var(--surface-canvas)]">
               {/* Original Note Snippet */}
               {(() => {
                 const isCmPostAdmin = Boolean(selectedPostForComments.is_admin);
@@ -1942,15 +1878,15 @@ export const FreedomWall: React.FC = () => {
                   : isCmPostAdmin
                   ? '#701a31'
                   : isDarkMode
-                  ? '#18181b'
+                  ? '#1e1f1c'
                   : '#ffffff';
                 const isCmNoteDark = isColorDark(cmNoteBg);
 
                 return (
                   <div
                     style={{ backgroundColor: cmNoteBg }}
-                    className={`rounded-xl p-2.5 sm:p-3 border shadow-2xs space-y-1.5 ${
-                      isCmNoteDark ? 'border-white/10 dark:border-zinc-800 text-white' : 'border-[#e4e6eb] text-[#050505]'
+                    className={`rounded-[20px] p-3.5 border space-y-1.5 ${
+                      isCmNoteDark ? 'border-white/15 text-white' : 'border-[var(--border-hairline)] text-[#2c2e2a]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -1959,14 +1895,14 @@ export const FreedomWall: React.FC = () => {
                           src={selectedPostForComments.author_avatar || getAvatarForPseudonym(selectedPostForComments.author_alias || 'Anon')}
                           alt={selectedPostForComments.author_alias}
                           className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border object-cover ${
-                            isCmNoteDark ? 'border-white/40 bg-white/10' : 'border-[#e4e6eb] bg-[#f0f2f5]'
+                            isCmNoteDark ? 'border-white/40 bg-white/10' : 'border-black/15 bg-black/5'
                           }`}
                         />
                         <div>
-                          <p className={`font-bold text-xs ${isCmNoteDark ? 'text-white' : 'text-[#050505]'}`}>
+                          <p className={`font-medium text-xs ${isCmNoteDark ? 'text-white' : 'text-[#2c2e2a]'}`}>
                             {selectedPostForComments.author_alias}
                           </p>
-                          <p className={`text-[10.5px] sm:text-[11px] ${isCmNoteDark ? 'text-white/80' : 'text-[#65676b]'}`}>
+                          <p className={`text-[10.5px] sm:text-[11px] ${isCmNoteDark ? 'text-white/80' : 'text-[#2c2e2a]/70'}`}>
                             {!isCmPostAdmin && selectedPostForComments.department && (
                               `${selectedPostForComments.department.replace('College of ', '')} · `
                             )}
@@ -1977,13 +1913,13 @@ export const FreedomWall: React.FC = () => {
                     </div>
 
                     <p className={`text-[13px] sm:text-[13.5px] leading-snug whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                      isCmNoteDark ? 'text-white' : 'text-[#050505]'
+                      isCmNoteDark ? 'text-white' : 'text-[#2c2e2a]'
                     }`}>
                       {selectedPostForComments.message}
                     </p>
 
                     {selectedPostForComments.image_url && (
-                      <div className="rounded-lg overflow-hidden border border-[#e4e6eb] bg-[#1c1e21] max-h-44 mt-1.5">
+                      <div className="rounded-[20px] overflow-hidden border border-[var(--border-hairline)] bg-[#171815] max-h-44 mt-1.5">
                         <img
                           src={selectedPostForComments.image_url}
                           alt="Attached media"
@@ -2016,16 +1952,16 @@ export const FreedomWall: React.FC = () => {
               })()}
 
               {/* Comments Feed List */}
-              <div className="space-y-1 sm:space-y-1.5">
+              <div className="space-y-1.5">
                 {isFetchingComments ? (
-                  <div className="flex flex-col items-center justify-center py-8 gap-2 text-[#65676b]">
-                    <div className="w-5 h-5 rounded-full border-2 border-gray-300 border-t-[#1877f2] animate-spin" />
+                  <div className="flex flex-col items-center justify-center py-8 gap-2 text-[var(--text-muted)]">
+                    <div className="w-5 h-5 rounded-full border-2 border-[var(--border-hairline)] border-t-[#8ed462] animate-spin" />
                     <p className="text-xs font-medium">Loading comments...</p>
                   </div>
                 ) : commentsList.length === 0 ? (
-                  <div className="text-center py-8 bg-white dark:bg-[#18181b] rounded-xl border border-[#e4e6eb] dark:border-zinc-800 p-4 shadow-2xs">
-                    <p className="font-bold text-xs sm:text-sm text-[#050505] dark:text-white">No comments yet</p>
-                    <p className="text-[11px] sm:text-xs text-[#65676b] dark:text-zinc-400 mt-0.5">
+                  <div className="text-center py-8 bg-[var(--surface-card)] rounded-[20px] border border-[var(--border-hairline)] p-4">
+                    <p className="font-medium text-xs sm:text-sm text-[var(--text-ink)]">No comments yet</p>
+                    <p className="text-[11px] sm:text-xs text-[var(--text-muted)] mt-0.5">
                       Be the first to share your thoughts on this note!
                     </p>
                   </div>
@@ -2074,13 +2010,13 @@ export const FreedomWall: React.FC = () => {
                               <img
                                 src={cm.author_avatar || (isCmAdmin ? '/avatars/coin-left.jpg' : getAvatarForPseudonym(cm.author_alias))}
                                 alt={cm.author_alias}
-                                className={`${isReply ? 'w-6 h-6' : 'w-7 h-7 sm:w-7.5 sm:h-7.5'} rounded-full object-cover bg-white dark:bg-zinc-800 ${
-                                  isCmAdmin ? 'border-2 border-[#701a31] shadow-xs' : 'border border-[#e4e6eb] dark:border-zinc-700'
+                                className={`${isReply ? 'w-6 h-6' : 'w-7 h-7 sm:w-7.5 sm:h-7.5'} rounded-full object-cover bg-[var(--surface-card)] ${
+                                  isCmAdmin ? 'border-2 border-[#701a31]' : 'border border-[var(--border-hairline)]'
                                 }`}
                               />
                               {isCmAdmin && (
                                 <div
-                                  className={`absolute -bottom-0.5 -right-0.5 ${isReply ? 'w-3 h-3 text-[7px]' : 'w-3.5 h-3.5 text-[8px]'} rounded-full bg-[#1877f2] border-2 border-white flex items-center justify-center text-white font-bold shadow-2xs`}
+                                  className={`absolute -bottom-0.5 -right-0.5 ${isReply ? 'w-3 h-3 text-[7px]' : 'w-3.5 h-3.5 text-[8px]'} rounded-full bg-[#2ba0ff] border border-white flex items-center justify-center text-[#2c2e2a] font-medium`}
                                   title="Official Admin"
                                 >
                                   ✓
@@ -2091,10 +2027,10 @@ export const FreedomWall: React.FC = () => {
                             <div className="flex-1 min-w-0">
                               {/* Thin Compact Bubble with Relative Position for Reaction Indicator */}
                               <div className="relative inline-block max-w-[92%] sm:max-w-[85%] group/bubble">
-                                <div className={`rounded-2xl px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-2xs space-y-0.5 transition-all ${
+                                <div className={`rounded-[20px] px-3 py-2 space-y-0.5 transition-colors ${
                                   isCmAdmin
-                                    ? 'bg-gradient-to-br from-[#701a31]/20 via-[#271216] to-[#701a31]/10 border border-[#701a31]/40 ring-1 ring-[#701a31]/20 shadow-xs'
-                                    : 'bg-white dark:bg-[#18181b] border border-[#e4e6eb] dark:border-zinc-800'
+                                    ? 'bg-[#701a31]/12 dark:bg-[#701a31]/30 border border-[#701a31]/35'
+                                    : 'bg-[var(--surface-card)] border border-[var(--border-hairline)]'
                                 }`}>
                                   <div className="flex items-center gap-1 leading-tight flex-wrap">
                                     <button
@@ -2107,33 +2043,31 @@ export const FreedomWall: React.FC = () => {
                                         author_id: cm.author_id,
                                         is_admin: isCmAdmin,
                                       })}
-                                      className={`font-bold text-[12px] sm:text-[12.5px] hover:underline cursor-pointer truncate ${
-                                        isCmAdmin ? 'text-rose-400 font-black' : 'text-[#050505] dark:text-white'
+                                      className={`font-medium text-[12px] sm:text-[12.5px] hover:underline cursor-pointer truncate ${
+                                        isCmAdmin ? 'text-[#701a31] dark:text-[var(--accent-maroon-ink)]' : 'text-[var(--text-ink)]'
                                       }`}
                                     >
                                       @{cm.author_alias}
                                     </button>
                                     {isCmAdmin ? (
-                                      <span className="px-1.5 py-0.2 text-[9px] font-black uppercase tracking-wider rounded-full bg-[#701a31] text-white flex items-center gap-0.5 shadow-2xs shrink-0">
+                                      <span className="px-1.5 py-0.2 text-[9px] font-medium uppercase tracking-wider rounded-full bg-[#701a31] text-white flex items-center gap-0.5 shrink-0">
                                         <span>Official</span>
                                       </span>
                                     ) : (
                                       cm.department && (
-                                        <span className="text-[10px] text-[#65676b] dark:text-zinc-400 font-normal">
+                                        <span className="text-[10px] text-[var(--text-muted)] font-normal">
                                           · {cm.department.replace('College of ', '')}
                                         </span>
                                       )
                                     )}
                                   </div>
 
-                                  <p className={`text-[12.5px] sm:text-[13px] leading-snug whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                                    isCmAdmin ? 'text-rose-100 font-medium' : 'text-[#050505] dark:text-zinc-200'
-                                  }`}>
+                                  <p className="text-[12.5px] sm:text-[13px] leading-snug whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[var(--text-ink)] font-normal">
                                     {cm.message}
                                   </p>
                                 </div>
 
-                                {/* Facebook Reaction Heart Indicator Badge attached to Comment Bubble */}
+                                {/* Reaction Heart Indicator Badge attached to Comment Bubble */}
                                 {likesCount > 0 && (
                                   <button
                                     type="button"
@@ -2141,25 +2075,25 @@ export const FreedomWall: React.FC = () => {
                                       e.stopPropagation();
                                       setSelectedCommentForReactors(cm);
                                     }}
-                                    className="absolute -bottom-2 -right-1.5 sm:-right-2 bg-white dark:bg-[#27272a] px-1.5 py-0.5 rounded-full shadow-xs border border-[#e4e6eb] dark:border-zinc-700 flex items-center gap-1 text-[10px] sm:text-[10.5px] font-bold text-[#65676b] dark:text-zinc-300 select-none animate-in zoom-in-75 duration-150 z-10 hover:scale-105 active:scale-95 transition-all cursor-pointer group/pill"
+                                    className="absolute -bottom-2 -right-1.5 sm:-right-2 bg-[var(--surface-card)] px-1.5 py-0.5 rounded-full border border-[var(--border-hairline)] flex items-center gap-1 text-[10px] sm:text-[10.5px] font-medium text-[var(--text-muted)] select-none animate-in zoom-in-75 duration-150 z-10 hover:scale-105 active:scale-95 transition-transform cursor-pointer group/pill"
                                     title={`${likesCount} ${likesCount === 1 ? 'person reacted with love' : 'people reacted with love'} (Click to see who reacted)`}
                                   >
-                                    <div className="w-3.5 h-3.5 rounded-full bg-[#f33e5b] flex items-center justify-center text-white shadow-2xs group-hover/pill:scale-110 transition-transform">
+                                    <div className="w-3.5 h-3.5 rounded-full bg-[#701a31] flex items-center justify-center text-white group-hover/pill:scale-110 transition-transform">
                                       <Heart className="w-2 h-2 fill-white text-white" />
                                     </div>
-                                    <span className="text-zinc-700 dark:text-zinc-200 font-semibold">{likesCount}</span>
+                                    <span className="text-[var(--text-ink)] font-medium">{likesCount}</span>
                                   </button>
                                 )}
                               </div>
 
                               {/* Footer action links */}
-                              <div className="flex items-center gap-2.5 sm:gap-3 px-2 pt-1 text-[10.5px] sm:text-[11px] text-[#65676b] dark:text-zinc-400 font-bold leading-none">
+                              <div className="flex items-center gap-2.5 sm:gap-3 px-2 pt-1 text-[10.5px] sm:text-[11px] text-[var(--text-muted)] font-medium leading-none">
                                 <span>{formatRelativeTime(cm.created_at, now)}</span>
                                 <button
                                   type="button"
                                   onClick={() => toggleLikeComment(cm)}
                                   className={`hover:underline cursor-pointer flex items-center gap-1 transition-colors active:scale-95 ${
-                                    hasLiked ? 'text-[#f33e5b] font-bold' : 'text-[#65676b] dark:text-zinc-400 hover:text-[#f33e5b]'
+                                    hasLiked ? 'text-[#701a31] dark:text-[var(--accent-maroon-ink)] font-medium' : 'text-[var(--text-muted)] hover:text-[#701a31] dark:hover:text-[var(--accent-maroon-ink)]'
                                   }`}
                                 >
                                   <span>{hasLiked ? 'Liked' : 'Like'}</span>
@@ -2181,16 +2115,16 @@ export const FreedomWall: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => toggleExpandReplies(cm.id)}
-                                className="group/reply flex items-center gap-1.5 text-[11px] font-bold text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white py-0.5 cursor-pointer select-none transition-colors"
+                                className="group/reply flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-ink)] py-0.5 cursor-pointer select-none transition-colors"
                               >
-                                <span className="w-4 h-[1.5px] bg-[#ccd0d5] dark:bg-zinc-700 group-hover/reply:bg-[#65676b] dark:group-hover/reply:bg-zinc-300 transition-colors shrink-0" />
+                                <span className="w-4 h-[1.5px] bg-[var(--border-hairline)] group-hover/reply:bg-[var(--text-muted)] transition-colors shrink-0" />
                                 {isExpanded ? (
-                                  <span className="flex items-center gap-1 text-[#65676b] dark:text-zinc-400 group-hover/reply:text-[#050505] dark:group-hover/reply:text-white">
+                                  <span className="flex items-center gap-1">
                                     <ChevronUp className="w-3 h-3" />
                                     <span>Hide {totalRepliesCount === 1 ? 'reply' : `${totalRepliesCount} replies`}</span>
                                   </span>
                                 ) : (
-                                  <span className="flex items-center gap-1 text-[#65676b] dark:text-zinc-400 group-hover/reply:text-[#050505] dark:group-hover/reply:text-white">
+                                  <span className="flex items-center gap-1">
                                     <ChevronDown className="w-3 h-3" />
                                     <span>
                                       {totalRepliesCount === 1
@@ -2202,7 +2136,7 @@ export const FreedomWall: React.FC = () => {
                               </button>
 
                               {isExpanded && (
-                                <div className="space-y-1 animate-in slide-in-from-top-1 duration-150 border-l border-[#e4e6eb] dark:border-zinc-800 pl-2 -ml-2">
+                                <div className="space-y-1 animate-in slide-in-from-top-1 duration-150 border-l border-[var(--border-hairline)] pl-2 -ml-2">
                                   {directReplies.map((reply) => renderNode(reply, depth + 1))}
                                 </div>
                               )}
@@ -2219,24 +2153,24 @@ export const FreedomWall: React.FC = () => {
             </div>
 
             {/* Modal Input Footer */}
-            <div className="p-2 sm:p-2.5 bg-white dark:bg-[#18181b] border-t border-[#e4e6eb] dark:border-zinc-800 shrink-0">
+            <div className="p-2.5 sm:p-3 bg-[var(--surface-card)] border-t border-[var(--border-hairline)] shrink-0">
               {isAdminUser && (
-                <div className="flex items-center justify-between px-1 mb-1.5 pb-1.5 border-b border-[#e4e6eb] dark:border-zinc-800">
+                <div className="flex items-center justify-between px-1 mb-2 pb-1.5 border-b border-[var(--border-hairline)]">
                   <button
                     type="button"
                     onClick={() => setCommentAsAdmin(!commentAsAdmin)}
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs ${
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer border ${
                       commentAsAdmin
-                        ? 'bg-[#701a31] text-white border border-[#701a31]'
-                        : 'bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700'
+                        ? 'bg-[#701a31] text-white border-[#701a31]'
+                        : 'bg-[var(--surface-sandstone)] text-[var(--text-ink)] border-[var(--border-hairline)] hover:opacity-90'
                     }`}
                   >
                     <span>{commentAsAdmin ? 'Replying as Admin (Official)' : 'Reply as Admin'}</span>
-                    <span className={`w-2 h-2 rounded-full ${commentAsAdmin ? 'bg-emerald-400 animate-pulse' : 'bg-gray-400'}`} />
+                    <span className={`w-2 h-2 rounded-full ${commentAsAdmin ? 'bg-[#8ed462] animate-pulse' : 'bg-[var(--text-muted)]'}`} />
                   </button>
                   {commentAsAdmin && (
-                    <span className="text-[10px] font-bold text-[#701a31] dark:text-rose-400 uppercase tracking-wider flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#701a31] dark:bg-rose-400" />
+                    <span className="text-[10px] font-medium text-[#701a31] dark:text-[var(--accent-maroon-ink)] uppercase tracking-wider flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#701a31] dark:bg-[var(--accent-maroon-ink)]" />
                       Admin Badge Active
                     </span>
                   )}
@@ -2244,15 +2178,15 @@ export const FreedomWall: React.FC = () => {
               )}
 
               {replyingTo && (
-                <div className="mb-1.5 px-2.5 py-1 bg-[#f0f2f5] dark:bg-zinc-800 rounded-md text-[11px] font-medium text-[#050505] dark:text-white flex items-center justify-between animate-in fade-in">
+                <div className="mb-2 px-3 py-1.5 bg-[var(--surface-sandstone)] rounded-[20px] text-[11px] font-normal text-[var(--text-ink)] flex items-center justify-between animate-in fade-in">
                   <div className="flex items-center gap-1.5">
-                    <Reply className="w-3 h-3 text-[#1877f2]" />
-                    <span>Replying to <span className="font-bold">@{replyingTo.alias}</span></span>
+                    <Reply className="w-3 h-3 text-[#2ba0ff]" />
+                    <span>Replying to <span className="font-medium">@{replyingTo.alias}</span></span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setReplyingTo(null)}
-                    className="p-0.5 hover:bg-gray-200 dark:hover:bg-zinc-700 rounded text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white cursor-pointer"
+                    className="p-0.5 hover:bg-black/5 dark:hover:bg-white/10 rounded-full text-[var(--text-muted)] hover:text-[var(--text-ink)] cursor-pointer"
                     title="Cancel reply"
                   >
                     <X className="w-3 h-3" />
@@ -2260,17 +2194,17 @@ export const FreedomWall: React.FC = () => {
                 </div>
               )}
 
-              <form onSubmit={handleAddComment} className="flex items-center gap-1.5 sm:gap-2">
+              <form onSubmit={handleAddComment} className="flex items-center gap-2">
                 <div className="relative shrink-0 hidden xs:block">
                   <img
                     src={commentAsAdmin ? '/avatars/coin-left.jpg' : (currentUser?.avatar_url || getAvatarForPseudonym(commentAlias))}
                     alt="My avatar"
-                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover bg-[#f0f2f5] dark:bg-zinc-800 ${
-                      commentAsAdmin ? 'border-2 border-[#701a31]' : 'border border-[#e4e6eb] dark:border-zinc-700'
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover bg-[var(--surface-sandstone)] ${
+                      commentAsAdmin ? 'border-2 border-[#701a31]' : 'border border-[var(--border-hairline)]'
                     }`}
                   />
                   {commentAsAdmin && (
-                    <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#1877f2] border-2 border-white flex items-center justify-center text-[7px] text-white font-bold">
+                    <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#2ba0ff] border border-white flex items-center justify-center text-[7px] text-[#2c2e2a] font-medium">
                       ✓
                     </div>
                   )}
@@ -2292,29 +2226,27 @@ export const FreedomWall: React.FC = () => {
                   }
                   rows={1}
                   maxLength={2000}
-                  className={`flex-1 border rounded-2xl px-3 py-1.5 sm:py-2 text-[13px] text-[#050505] dark:text-white placeholder-[#65676b] dark:placeholder-zinc-500 outline-none transition-colors resize-none max-h-24 overflow-y-auto leading-snug ${
-                    commentAsAdmin
-                      ? 'bg-[#fff8f9] dark:bg-[#271216] border-[#701a31]/30 focus:border-[#701a31] focus:bg-white dark:focus:bg-[#1f1f23]'
-                      : 'bg-[#f0f2f5] dark:bg-[#27272a] border-[#e4e6eb] dark:border-zinc-700 focus:bg-white dark:focus:bg-[#18181b] focus:border-[#1877f2]'
+                  className={`flex-1 ui-input rounded-full px-3.5 py-2 text-[13px] outline-none transition-colors resize-none max-h-24 overflow-y-auto leading-snug ${
+                    commentAsAdmin ? 'border-[#701a31]/40 focus:border-[#701a31]' : ''
                   }`}
                   required
                 />
                 <button
                   type="submit"
                   disabled={!newCommentText.trim()}
-                  className={`w-8 h-8 sm:w-8.5 sm:h-8.5 rounded-full disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center transition-all shrink-0 active:scale-95 shadow-xs cursor-pointer ${
+                  className={`w-8.5 h-8.5 rounded-full disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0 active:scale-95 cursor-pointer ${
                     commentAsAdmin
-                      ? 'bg-[#701a31] hover:bg-[#5a1527]'
-                      : 'bg-[#1877f2] hover:bg-[#166fe5]'
+                      ? 'bg-[#701a31] text-white hover:opacity-90'
+                      : 'bg-[#8ed462] text-[#2c2e2a] hover:opacity-90'
                   }`}
                 >
                   <Send className="w-3.5 h-3.5" />
                 </button>
               </form>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
 
       {/* Report Note Modal */}
       {selectedPostForReport && (
@@ -2336,38 +2268,39 @@ export const FreedomWall: React.FC = () => {
       )}
 
       {/* Reactors Overlay — Who reacted to this note */}
-      {reactorsPost && (
-        <div
-          className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-2xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200"
-          onClick={() => setReactorsPost(null)}
-        >
-          <div
-            className="bg-white dark:bg-[#18181b] rounded-2xl border border-[#e4e6eb] dark:border-zinc-800 w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <ModalShell
+        isOpen={Boolean(reactorsPost)}
+        onClose={() => setReactorsPost(null)}
+        ariaLabel="Reactions"
+        variant="center"
+        className="p-0 w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden"
+      >
+        {reactorsPost && (
+          <>
             {/* Header */}
-            <div className="px-4 py-3.5 border-b border-[#e4e6eb] dark:border-zinc-800 flex items-center justify-between shrink-0">
+            <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-full bg-[#f33e5b] flex items-center justify-center shadow-2xs">
+                <div className="w-6 h-6 rounded-full bg-[#701a31] flex items-center justify-center">
                   <Heart className="w-3.5 h-3.5 text-white fill-white" />
                 </div>
-                <h3 className="font-bold text-base text-[#050505] dark:text-white">Reactions</h3>
-                <span className="text-xs text-[#65676b] dark:text-zinc-400">({reactorsPost.likes_count})</span>
+                <h3 className="font-medium text-base text-[var(--text-ink)]">Reactions</h3>
+                <span className="text-xs text-[var(--text-muted)]">({reactorsPost.likes_count})</span>
               </div>
               <button
                 type="button"
                 onClick={() => setReactorsPost(null)}
-                className="p-1 rounded-full hover:bg-[#f0f2f5] dark:hover:bg-zinc-800 text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white transition-colors cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)] transition-colors cursor-pointer"
+                aria-label="Close reactions"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Reactors List */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-2">
               {(reactorsPost.liked_by_users || []).length === 0 ? (
-                <div className="text-center py-10 text-xs text-[#65676b] dark:text-zinc-400">
-                  <Heart className="w-8 h-8 mx-auto mb-2 text-gray-300 dark:text-zinc-600" />
+                <div className="text-center py-10 text-xs text-[var(--text-muted)]">
+                  <Heart className="w-8 h-8 mx-auto mb-2 opacity-30" />
                   No reactions recorded yet.
                 </div>
               ) : (
@@ -2378,17 +2311,17 @@ export const FreedomWall: React.FC = () => {
                   const avatarUrl = (profile as any)?.avatar_url || getAvatarForPseudonym(displayName);
 
                   return (
-                    <div key={uid} className="flex items-center gap-3 p-2.5 bg-[#f0f2f5]/60 dark:bg-zinc-800/60 hover:bg-[#f0f2f5] dark:hover:bg-zinc-800 rounded-xl border border-[#e4e6eb] dark:border-zinc-700 transition-colors">
+                    <div key={uid} className="flex items-center gap-3 p-2.5 bg-[var(--surface-sandstone)] rounded-[20px] border border-[var(--border-hairline)]">
                       <img
                         src={avatarUrl}
                         alt={displayName}
-                        className="w-9 h-9 rounded-full border border-[#e4e6eb] dark:border-zinc-700 object-cover bg-white dark:bg-zinc-700 shrink-0"
+                        className="w-9 h-9 rounded-full border border-[var(--border-hairline)] object-cover bg-[var(--surface-card)] shrink-0"
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="font-bold text-[13px] text-[#050505] dark:text-white truncate">{displayName}</p>
-                        <p className="text-[11px] text-[#65676b] dark:text-zinc-400 truncate">{displayDept}</p>
+                        <p className="font-medium text-[13px] text-[var(--text-ink)] truncate">{displayName}</p>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">{displayDept}</p>
                       </div>
-                      <div className="w-6 h-6 rounded-full bg-[#f33e5b] flex items-center justify-center shrink-0">
+                      <div className="w-6 h-6 rounded-full bg-[#701a31] flex items-center justify-center shrink-0">
                         <Heart className="w-3 h-3 text-white fill-white" />
                       </div>
                     </div>
@@ -2397,34 +2330,35 @@ export const FreedomWall: React.FC = () => {
               )}
             </div>
 
-            <div className="p-3 border-t border-[#e4e6eb] dark:border-zinc-800 shrink-0 bg-white dark:bg-[#18181b]">
+            <div className="p-3.5 border-t border-[var(--border-hairline)] shrink-0 bg-[var(--surface-card)]">
               <button
                 type="button"
                 onClick={() => setReactorsPost(null)}
-                className="w-full py-2 bg-[#f0f2f5] dark:bg-zinc-800 hover:bg-[#e4e6eb] dark:hover:bg-zinc-700 text-[#050505] dark:text-white font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                className="w-full btn-pill-ghost py-2 text-xs cursor-pointer"
               >
                 Close
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
 
       {/* Interactive User Profile Modal */}
-      {viewingProfile && (
-        <div
-          className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4 animate-in fade-in duration-200"
-          onClick={() => setViewingProfile(null)}
-        >
-          <div
-            className="bg-white dark:bg-[#18181b] border border-[#e4e6eb] dark:border-zinc-800 p-6 rounded-2xl max-w-sm w-full text-center shadow-2xl relative animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <ModalShell
+        isOpen={Boolean(viewingProfile)}
+        onClose={() => setViewingProfile(null)}
+        ariaLabel="Student Profile"
+        variant="center"
+        className="p-6 max-w-sm w-full text-center relative"
+      >
+        {viewingProfile && (
+          <>
             <button
               type="button"
               onClick={() => setViewingProfile(null)}
-              className="absolute top-3.5 right-3.5 p-1 hover:bg-[#f0f2f5] dark:hover:bg-zinc-800 rounded-full transition-colors text-[#65676b] dark:text-zinc-400 hover:text-[#050505] dark:hover:text-white cursor-pointer"
+              className="absolute top-4 right-4 p-1.5 hover:bg-[var(--surface-sandstone)] rounded-full transition-colors text-[var(--text-muted)] hover:text-[var(--text-ink)] cursor-pointer"
               title="Close profile"
+              aria-label="Close profile"
             >
               <X className="w-4 h-4" />
             </button>
@@ -2433,36 +2367,36 @@ export const FreedomWall: React.FC = () => {
               <img
                 src={viewingProfile.avatar_url || getAvatarForPseudonym(viewingProfile.username)}
                 alt={viewingProfile.username}
-                className="w-20 h-20 rounded-full border-2 border-[#e4e6eb] dark:border-zinc-700 object-cover shadow-sm bg-[#f0f2f5] dark:bg-zinc-800"
+                className="w-20 h-20 rounded-full border border-[var(--border-hairline)] object-cover bg-[var(--surface-sandstone)]"
                 onError={(e) => {
                   (e.target as HTMLElement).setAttribute('src', getAvatarForPseudonym(viewingProfile.username));
                 }}
               />
               {viewingProfile.is_admin ? (
-                <span className="absolute bottom-0 right-0 bg-[#701a31] text-white border-2 border-white dark:border-zinc-800 rounded-full p-1 text-[10px]" title="Official Platform Admin">
+                <span className="absolute bottom-0 right-0 bg-[#701a31] text-white border border-[var(--surface-card)] rounded-full p-1 text-[10px]" title="Official Platform Admin">
                   👑
                 </span>
               ) : (
-                <span className="absolute bottom-0 right-0 w-4 h-4 bg-emerald-500 border-2 border-white dark:border-zinc-800 rounded-full" title="Active Student" />
+                <span className="absolute bottom-0 right-0 w-4 h-4 bg-[#8ed462] border-2 border-[var(--surface-card)] rounded-full" title="Active Student" />
               )}
             </div>
 
-            <h3 className="text-base font-bold text-[#050505] dark:text-white flex items-center justify-center gap-1.5">
+            <h3 className="text-base font-medium text-[var(--text-ink)] flex items-center justify-center gap-1.5">
               @{viewingProfile.username}
               {viewingProfile.is_admin && (
-                <span className="text-[10px] font-bold px-2 py-0.5 bg-[#701a31]/10 dark:bg-rose-950/40 text-[#701a31] dark:text-rose-400 border border-[#701a31]/20 dark:border-rose-800/40 rounded-full uppercase">
+                <span className="text-[10px] font-medium px-2 py-0.5 bg-[#701a31]/10 dark:bg-[#701a31]/30 text-[#701a31] dark:text-[var(--accent-maroon-ink)] border border-[#701a31]/25 rounded-full uppercase">
                   ADMIN
                 </span>
               )}
             </h3>
 
-            <div className="mt-1.5 inline-block px-2.5 py-0.5 bg-[#f0f2f5] dark:bg-zinc-800 text-[#65676b] dark:text-zinc-300 rounded-full text-xs font-semibold">
+            <div className="mt-1.5 inline-block px-3 py-0.5 bg-[var(--surface-sandstone)] text-[var(--text-muted)] rounded-full text-xs font-medium">
               {viewingProfile.department.replace('College of ', '')}
             </div>
 
-            <div className="mt-3.5 p-3 bg-[#f0f2f5] dark:bg-zinc-800/60 rounded-xl text-left border border-[#e4e6eb] dark:border-zinc-700">
-              <p className="text-[10px] font-bold text-[#65676b] dark:text-zinc-400 uppercase tracking-wider mb-0.5">Bio</p>
-              <p className="text-xs text-[#050505] dark:text-zinc-200 leading-relaxed">
+            <div className="mt-3.5 p-3.5 bg-[var(--surface-sandstone)] rounded-[20px] text-left border border-[var(--border-hairline)]">
+              <p className="text-[10px] font-medium text-[var(--text-muted)] uppercase tracking-wider mb-0.5">Bio</p>
+              <p className="text-xs text-[var(--text-ink)] leading-relaxed">
                 {viewingProfile.bio?.trim() ? viewingProfile.bio : "Active student at CU."}
               </p>
             </div>
@@ -2474,64 +2408,64 @@ export const FreedomWall: React.FC = () => {
                   setViewingProfile(null);
                   startSearch();
                 }}
-                className="w-full py-2.5 bg-[#1877f2] hover:bg-[#166fe5] text-white font-bold text-xs rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer"
+                className="w-full btn-pill-grass py-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Chat on Campus</span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
 
-      {/* ── COMMENT REACTORS MODAL (FACEBOOK STYLE BOTTOM SHEET / POPUP) ──────── */}
-      {selectedCommentForReactors && (() => {
-        const cm = selectedCommentForReactors;
-        const profiles = cm.liked_by_profiles || {};
-        const rawLikedUserIds = cm.liked_by_users || Object.keys(profiles);
-        const seen = new Set<string>();
-        const uniqueUserIds = rawLikedUserIds.filter((uid) => {
-          if (!uid || seen.has(uid)) return false;
-          seen.add(uid);
-          return true;
-        });
+      {/* ── COMMENT REACTORS MODAL (BOTTOM SHEET / POPUP) ──────── */}
+      <ModalShell
+        isOpen={Boolean(selectedCommentForReactors)}
+        onClose={() => setSelectedCommentForReactors(null)}
+        ariaLabel="People who reacted"
+        variant="sheet"
+        className="p-0 max-w-sm w-full flex flex-col max-h-[75vh] sm:max-h-[70vh] overflow-hidden"
+      >
+        {selectedCommentForReactors && (() => {
+          const cm = selectedCommentForReactors;
+          const profiles = cm.liked_by_profiles || {};
+          const rawLikedUserIds = cm.liked_by_users || Object.keys(profiles);
+          const seen = new Set<string>();
+          const uniqueUserIds = rawLikedUserIds.filter((uid) => {
+            if (!uid || seen.has(uid)) return false;
+            seen.add(uid);
+            return true;
+          });
 
-        const reactorsList = uniqueUserIds.map((uid) => {
-          const prof = profiles[uid];
-          return {
-            id: uid,
-            username: prof?.username || (currentUser && currentUser.id === uid ? currentUser.username : (uid.length > 8 ? `Student #${uid.slice(-4)}` : uid)),
-            department: prof?.department?.replace('College of ', '') || (currentUser && currentUser.id === uid ? currentUser.department.replace('College of ', '') : 'CU Student'),
-            avatar_url: prof?.avatar_url || (prof?.username ? getAvatarForPseudonym(prof.username) : getAvatarForPseudonym(uid)),
-            reacted_at: prof?.reacted_at,
-          };
-        });
+          const reactorsList = uniqueUserIds.map((uid) => {
+            const prof = profiles[uid];
+            return {
+              id: uid,
+              username: prof?.username || (currentUser && currentUser.id === uid ? currentUser.username : (uid.length > 8 ? `Student #${uid.slice(-4)}` : uid)),
+              department: prof?.department?.replace('College of ', '') || (currentUser && currentUser.id === uid ? currentUser.department.replace('College of ', '') : 'CU Student'),
+              avatar_url: prof?.avatar_url || (prof?.username ? getAvatarForPseudonym(prof.username) : getAvatarForPseudonym(uid)),
+              reacted_at: prof?.reacted_at,
+            };
+          });
 
-        return (
-          <div
-            className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
-            onClick={() => setSelectedCommentForReactors(null)}
-          >
-            <div
-              className="bg-white dark:bg-[#18181b] border-t-2 sm:border border-[#e4e6eb] dark:border-zinc-800 rounded-t-3xl sm:rounded-2xl max-w-sm w-full shadow-2xl flex flex-col max-h-[75vh] sm:max-h-[70vh] overflow-hidden animate-in slide-in-from-bottom duration-200"
-              onClick={(e) => e.stopPropagation()}
-            >
+          return (
+            <>
               {/* Grab Bar on Mobile */}
-              <div className="pt-2.5 pb-1 flex flex-col items-center justify-center sm:hidden shrink-0 bg-white dark:bg-[#18181b]">
-                <div className="w-12 h-1 bg-zinc-300 dark:bg-zinc-700 rounded-full" />
+              <div className="pt-2.5 pb-1 flex flex-col items-center justify-center sm:hidden shrink-0 bg-[var(--surface-card)]">
+                <div className="w-12 h-1 bg-[var(--border-hairline)] rounded-full" />
               </div>
 
               {/* Header */}
-              <div className="px-4 py-3 sm:py-3.5 border-b border-[#e4e6eb] dark:border-zinc-800 flex items-center justify-between shrink-0 bg-white dark:bg-[#18181b]">
+              <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0 bg-[var(--surface-card)]">
                 <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-full bg-[#f33e5b] flex items-center justify-center text-white shadow-2xs">
+                  <div className="w-6 h-6 rounded-full bg-[#701a31] flex items-center justify-center text-white">
                     <Heart className="w-3.5 h-3.5 fill-white text-white" />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-base font-black text-[#050505] dark:text-white tracking-tight leading-tight">
+                    <h3 className="text-sm sm:text-base font-medium text-[var(--text-ink)] tracking-tight leading-tight">
                       People who reacted
                     </h3>
-                    <p className="text-[11px] text-[#65676b] dark:text-zinc-400 font-medium">
+                    <p className="text-[11px] text-[var(--text-muted)] font-normal">
                       {reactorsList.length} {reactorsList.length === 1 ? 'reaction' : 'reactions'}
                     </p>
                   </div>
@@ -2539,7 +2473,7 @@ export const FreedomWall: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSelectedCommentForReactors(null)}
-                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-full text-zinc-400 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
+                  className="p-1.5 hover:bg-[var(--surface-sandstone)] rounded-full text-[var(--text-muted)] hover:text-[var(--text-ink)] transition-colors cursor-pointer"
                   aria-label="Close"
                 >
                   <X className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2547,9 +2481,9 @@ export const FreedomWall: React.FC = () => {
               </div>
 
               {/* Reactors List */}
-              <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 divide-y divide-[#f0f2f5] dark:divide-zinc-800 overscroll-contain">
+              <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-2.5 divide-y divide-[var(--border-hairline)] overscroll-contain">
                 {reactorsList.length === 0 ? (
-                  <div className="text-center py-8 text-xs text-[#65676b] dark:text-zinc-400 font-medium">
+                  <div className="text-center py-8 text-xs text-[var(--text-muted)] font-normal">
                     No reactions yet.
                   </div>
                 ) : (
@@ -2560,26 +2494,26 @@ export const FreedomWall: React.FC = () => {
                           <img
                             src={user.avatar_url || getAvatarForPseudonym(user.username)}
                             alt={user.username}
-                            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-[#e4e6eb] dark:border-zinc-700 bg-amber-50 shadow-2xs"
+                            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-[var(--border-hairline)] bg-[var(--surface-sandstone)]"
                             onError={(e) => {
                               (e.target as HTMLElement).setAttribute('src', '/avatars/coin-left.jpg');
                             }}
                           />
-                          <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#f33e5b] border-2 border-white dark:border-zinc-800 flex items-center justify-center text-[8px] text-white shadow-2xs">
+                          <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#701a31] border border-[var(--surface-card)] flex items-center justify-center text-[8px] text-white">
                             <Heart className="w-2 h-2 fill-white text-white" />
                           </span>
                         </div>
                         <div className="min-w-0">
-                          <p className="font-bold text-xs sm:text-sm text-[#050505] dark:text-white truncate">
+                          <p className="font-medium text-xs sm:text-sm text-[var(--text-ink)] truncate">
                             {user.username}
                           </p>
-                          <p className="text-[11px] text-[#65676b] dark:text-zinc-400 font-medium truncate">
+                          <p className="text-[11px] text-[var(--text-muted)] font-normal truncate">
                             {user.department}
                           </p>
                         </div>
                       </div>
                       {user.reacted_at && (
-                        <span className="text-[10px] text-zinc-400 dark:text-zinc-500 font-medium shrink-0">
+                        <span className="text-[10px] text-[var(--text-muted)] font-normal shrink-0">
                           {formatRelativeTime(user.reacted_at, now)}
                         </span>
                       )}
@@ -2587,34 +2521,35 @@ export const FreedomWall: React.FC = () => {
                   ))
                 )}
               </div>
-            </div>
-          </div>
-        );
-      })()}
+            </>
+          );
+        })()}
+      </ModalShell>
 
       {/* Fullscreen Image / GIF Lightbox Modal */}
       {zoomedImage && (
         <div
-          className="fixed inset-0 z-[120] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[120] bg-black/85 flex flex-col items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
           onClick={() => setZoomedImage(null)}
         >
           <button
             type="button"
             onClick={() => setZoomedImage(null)}
-            className="absolute top-4 right-4 p-2 bg-white/10 hover:bg-white text-white hover:text-black rounded-full transition-colors cursor-pointer"
+            className="absolute top-4 right-4 p-2 bg-[#fffdf6] text-[#2c2e2a] hover:bg-[#8ed462] rounded-full transition-colors cursor-pointer"
             title="Close image preview"
+            aria-label="Close image preview"
           >
             <X className="w-5 h-5" />
           </button>
 
           <div
-            className="max-w-4xl max-h-[85vh] p-1 bg-white rounded-2xl overflow-hidden flex flex-col items-center justify-center shadow-2xl animate-in zoom-in-95 duration-150"
+            className="max-w-4xl max-h-[85vh] p-1.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] overflow-hidden flex flex-col items-center justify-center animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             <img
               src={zoomedImage}
               alt="Campus Note Attachment Preview"
-              className="max-w-full max-h-[80vh] object-contain rounded-xl"
+              className="max-w-full max-h-[80vh] object-contain rounded-[14px]"
             />
           </div>
         </div>

@@ -1,18 +1,20 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getAdminDb } from '@/lib/firebase/admin';
+import { db as clientDb, isFirebaseConfigured, COLLECTIONS } from '@/lib/firebase/client';
+import { validatePostBody, validatePostTitle } from '@/lib/utils/textLimits';
 import { verifyAdminToken } from '@/lib/auth/adminCrypto';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where } from 'firebase/firestore';
 
-// Simple in-memory rate limiter for Vercel/Next.js edge cases
-// (In a true distributed environment, use Redis/Upstash)
+// Simple in-memory rate limiter for serverless edge cases
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT = 5; // 5 requests per minute per IP
 
 export async function POST(req: Request) {
   try {
-    const ip = req.headers.get('x-forwarded-for') || 'unknown';
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
     const deviceId = req.headers.get('x-device-id') || 'unknown';
     const adminToken = req.headers.get('x-admin-token') || req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-    
+
     // LAYER 1: Basic Rate Limiting
     const now = Date.now();
     const rateRecord = rateLimitStore.get(ip) || { count: 0, resetAt: now + 60000 };
@@ -55,7 +57,6 @@ export async function POST(req: Request) {
 
     // LAYER 9: Honeypot Fields
     if (honeypot && honeypot.trim().length > 0) {
-      // Bots will fill this in. Instantly reject and pretend it worked.
       console.warn(`[BOT DETECTED] Honeypot filled by IP ${ip}, Device ${deviceId}`);
       return NextResponse.json({ success: true, message: 'Post created successfully.' }, { status: 200 });
     }
@@ -64,42 +65,64 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Invalid post data.' }, { status: 400 });
     }
 
-    // LAYER 10: Server-side validation
-    const rawMessage = (postData.message || '').trim();
+    // LAYER 10: Server-side validation (20 words title, 1000 words message)
+    const rawTitle = typeof postData.title === 'string' ? postData.title.trim() : '';
+    const titleCheck = validatePostTitle(rawTitle);
+    if (!titleCheck.valid) {
+      return NextResponse.json({ success: false, error: titleCheck.error }, { status: 400 });
+    }
+
+    const rawMessage = typeof postData.message === 'string' ? postData.message.trim() : '';
+    const messageCheck = validatePostBody(rawMessage, { allowEmpty: Boolean(postData.song_title) });
+    if (!messageCheck.valid) {
+      return NextResponse.json({ success: false, error: messageCheck.error }, { status: 400 });
+    }
+
     const message = rawMessage || (postData.song_title ? `🎵 ${postData.song_title}${postData.song_artist ? ` - ${postData.song_artist}` : ''}` : '');
 
-    if (!postData.song_title && (rawMessage.length === 0 || rawMessage.length > 300)) {
-      return NextResponse.json({ success: false, error: 'Message must be between 1 and 300 characters.' }, { status: 400 });
+    // Reject uploaded/base64 images to conserve Firestore Spark storage
+    const incomingImageUrl = typeof postData.image_url === 'string' ? postData.image_url.trim() : '';
+    const isExternalGif = Boolean(
+      incomingImageUrl &&
+      postData.image_type === 'gif' &&
+      incomingImageUrl.startsWith('https://') &&
+      !incomingImageUrl.startsWith('data:')
+    );
+    const finalImageUrl = isExternalGif ? incomingImageUrl : null;
+    const finalImageType = isExternalGif ? 'gif' : null;
+
+    const adminDb = getAdminDb();
+    if (!adminDb && (!isFirebaseConfigured || !clientDb)) {
+      return NextResponse.json({ success: false, error: 'Firebase configuration error.' }, { status: 500 });
     }
-    if (rawMessage.length > 300) {
-      return NextResponse.json({ success: false, error: 'Message cannot exceed 300 characters.' }, { status: 400 });
-    }
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://emfixxhpptxjstlcievy.supabase.co';
-    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_aV_Ww6MQD0ISNwgs_2KbHg_mGvYKy2o';
-
-    if (!supabaseUrl || !supabaseKey) {
-      return NextResponse.json({ success: false, error: 'Supabase configuration error.' }, { status: 500 });
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
-    // LAYER 3: Check Supabase banned_users table (IP, Device, User ID, Username)
+    // LAYER 3: Check Firestore banned_users collection
     try {
       const authorId = postData.author_id;
-      const authorAlias = postData.author_alias;
-      let queryFilter = `device_id.eq.${deviceId}`;
-      if (ip && ip !== 'unknown') queryFilter += `,ip_address.eq.${ip}`;
-      if (authorId) queryFilter += `,user_id.eq.${authorId}`;
-      if (authorAlias) queryFilter += `,username.ilike.${authorAlias}`;
+      const authorAliasLower = (postData.author_alias || '').trim().toLowerCase();
+      let isUserBanned = false;
 
-      const { data: bannedData } = await supabase
-        .from('banned_users')
-        .select('user_id')
-        .or(queryFilter)
-        .limit(1);
+      if (adminDb) {
+        const bansRef = adminDb.collection(COLLECTIONS.BANNED_USERS);
+        const checks: Promise<FirebaseFirestore.QuerySnapshot>[] = [];
+        if (deviceId !== 'unknown') checks.push(bansRef.where('device_id', '==', deviceId).limit(1).get());
+        if (ip && ip !== 'unknown') checks.push(bansRef.where('ip_address', '==', ip).limit(1).get());
+        if (authorId) checks.push(bansRef.where('user_id', '==', authorId).limit(1).get());
+        if (authorAliasLower) checks.push(bansRef.where('username_lower', '==', authorAliasLower).limit(1).get());
+        const snaps = await Promise.all(checks);
+        isUserBanned = snaps.some((s) => !s.empty);
+      } else if (clientDb) {
+        const bansRef = collection(clientDb, COLLECTIONS.BANNED_USERS);
+        const checks: Promise<any>[] = [];
+        if (deviceId !== 'unknown') checks.push(getDocs(query(bansRef, where('device_id', '==', deviceId), limit(1))));
+        if (ip && ip !== 'unknown') checks.push(getDocs(query(bansRef, where('ip_address', '==', ip), limit(1))));
+        if (authorId) checks.push(getDocs(query(bansRef, where('user_id', '==', authorId), limit(1))));
+        if (authorAliasLower) checks.push(getDocs(query(bansRef, where('username_lower', '==', authorAliasLower), limit(1))));
+        const snaps = await Promise.all(checks);
+        isUserBanned = snaps.some((s) => !s.empty);
+      }
 
-      if (bannedData && bannedData.length > 0) {
+      if (isUserBanned) {
         console.warn(`[SHADOW BAN] Blocked post from banned user/device/IP ${ip} (${deviceId})`);
         return NextResponse.json({ success: true, message: 'Post created successfully.' }, { status: 200 });
       }
@@ -108,148 +131,98 @@ export async function POST(req: Request) {
     // LAYER 3 cont: Device Fingerprinting & LAYER 11: Temporary Bans
     let riskScore = 0;
     let isBanned = false;
-    let deviceSession = null;
+    let deviceSession: Record<string, any> | null = null;
 
-    if (deviceId !== 'unknown') {
+    if (deviceId !== 'unknown' && adminDb) {
       try {
-        const { data: session } = await supabase
-          .from('device_sessions')
-          .select('*')
-          .eq('device_id', deviceId)
-          .single();
-
-        if (session) {
-          deviceSession = session;
-          isBanned = session.is_banned;
-          riskScore = session.risk_score;
+        const sessionSnap = await adminDb.collection(COLLECTIONS.DEVICE_SESSIONS).doc(deviceId).get();
+        if (sessionSnap.exists) {
+          deviceSession = sessionSnap.data() || null;
+          isBanned = Boolean(deviceSession?.is_banned);
+          riskScore = Number(deviceSession?.risk_score || 0);
 
           if (isBanned) {
-            // LAYER 5: Shadow Banning (Return 200 but don't insert)
             console.warn(`[SHADOW BAN] Blocked post from banned device ${deviceId}`);
             return NextResponse.json({ success: true, message: 'Post created successfully.' }, { status: 200 });
           }
 
-          // LAYER 8: Cooldowns
-          if (session.last_post_at) {
-            const secondsSinceLastPost = (now - new Date(session.last_post_at).getTime()) / 1000;
+          if (!isAdminMode && deviceSession?.last_post_at) {
+            const secondsSinceLastPost = (now - new Date(deviceSession.last_post_at).getTime()) / 1000;
             if (secondsSinceLastPost < 60) {
-              return NextResponse.json({ success: false, error: `Cooldown active. Please wait ${Math.ceil(60 - secondsSinceLastPost)}s.` }, { status: 429 });
+              return NextResponse.json({
+                success: false,
+                error: `Cooldown active. Please wait ${Math.ceil(60 - secondsSinceLastPost)}s.`
+              }, { status: 429 });
             }
           }
         }
-      } catch (e) {
-        // Table device_sessions may not exist yet in user's DB; continue gracefully
-      }
+      } catch (e) {}
     }
 
     // LAYER 6: Content Heuristics
     const urlCount = (message.match(/https?:\/\/[^\s]+/g) || []).length;
     if (urlCount > 2) riskScore += 20;
 
-    const allCapsRatio = message.replace(/[^A-Z]/g, '').length / message.length;
+    const alphaOnly = message.replace(/[^a-zA-Z]/g, '');
+    const allCapsRatio = alphaOnly.length > 0 ? message.replace(/[^A-Z]/g, '').length / alphaOnly.length : 0;
     if (allCapsRatio > 0.8 && message.length > 20) riskScore += 10;
 
     const repeatedChars = /(.)\1{10,}/.test(message);
     if (repeatedChars) riskScore += 20;
 
-    // LAYER 4: Risk Scoring Check
     if (riskScore >= 60) {
       isBanned = true;
     }
 
-    // LAYER 7: Duplicate Detection
+    // LAYER 7: Duplicate Detection (check last 10 posts)
     try {
-      const { data: recentPosts } = await supabase
-        .from('freedom_posts')
-        .select('message')
-        .order('created_at', { ascending: false })
-        .limit(10);
-      
-      const isDuplicate = recentPosts?.some(p => p.message.trim().toLowerCase() === message.toLowerCase());
+      let recentMessages: string[] = [];
+      if (adminDb) {
+        const recentSnap = await adminDb
+          .collection(COLLECTIONS.FREEDOM_POSTS)
+          .orderBy('created_at', 'desc')
+          .limit(10)
+          .get();
+        recentMessages = recentSnap.docs.map((d) => String(d.data().message || ''));
+      } else if (clientDb) {
+        const recentSnap = await getDocs(
+          query(collection(clientDb, COLLECTIONS.FREEDOM_POSTS), orderBy('created_at', 'desc'), limit(10))
+        );
+        recentMessages = recentSnap.docs.map((d) => String(d.data().message || ''));
+      }
+
+      const isDuplicate = !isAdminMode && recentMessages.some((m) => m.trim().toLowerCase() === message.toLowerCase());
       if (isDuplicate) {
-        riskScore += 30; // Highly suspicious
+        riskScore += 30;
         if (riskScore >= 60) isBanned = true;
         else return NextResponse.json({ success: false, error: 'Duplicate content detected.' }, { status: 400 });
       }
     } catch (e) {}
 
-    // Update or Create Device Session
-    if (deviceId !== 'unknown') {
+    // Update or Create Device Session (Admin SDK only)
+    if (deviceId !== 'unknown' && adminDb) {
       try {
-        const sessionPayload = {
+        const nowIso = new Date().toISOString();
+        await adminDb.collection(COLLECTIONS.DEVICE_SESSIONS).doc(deviceId).set({
+          id: deviceSession?.id || deviceId,
           device_id: deviceId,
           ip_address: ip,
           post_count: (deviceSession?.post_count || 0) + 1,
           risk_score: riskScore,
           is_banned: isBanned,
-          last_post_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-        await supabase.from('device_sessions').upsert(sessionPayload);
+          last_post_at: nowIso,
+          created_at: deviceSession?.created_at || nowIso,
+          updated_at: nowIso,
+        }, { merge: true });
       } catch (e) {}
     }
 
     if (isBanned) {
-      // Return 200 to trick the bot (shadow ban)
       return NextResponse.json({ success: true, message: 'Post created successfully.' }, { status: 200 });
     }
 
-    // LAYER 10 cont: Override client-provided privileged fields
     const finalStatus = isAdminMode ? 'approved' : 'pending';
     const finalColor = isAdminMode ? '#701a31' : (postData.color || '#ffc900');
-    const pollMeta = (postData.poll_options && postData.poll_options.length > 0)
-      ? JSON.stringify({ question: postData.poll_question || '', options: postData.poll_options })
-      : '';
-    const profileMeta = JSON.stringify({
-      avatar: postData.author_avatar || '',
-      bio: postData.author_bio || '',
-    });
-    const songMeta = postData.song_title
-      ? JSON.stringify({
-          title: postData.song_title,
-          artist: postData.song_artist || '',
-          image: postData.song_image_url || '',
-          preview: postData.song_preview_url || '',
-          link: postData.song_link || '',
-          dedicated_to: postData.dedicated_to || '',
-        })
-      : '';
-    // Encoded format: color||status||liked_profiles||pollMeta||profileMeta||songMeta
-    const encodedColor = `${finalColor}||${finalStatus}||{}||${pollMeta}||${profileMeta}||${songMeta}`;
-
-    // Handle image upload: if base64, attempt to upload to Supabase storage 'freedom_media'
-    let finalImageUrl = postData.image_url;
-    if (finalImageUrl && typeof finalImageUrl === 'string' && finalImageUrl.startsWith('data:image/')) {
-      try {
-        const parts = finalImageUrl.split(',');
-        const base64Data = parts[1];
-        if (base64Data) {
-          const buffer = Buffer.from(base64Data, 'base64');
-          const mimeMatch = finalImageUrl.match(/data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+)/);
-          const mimeType = mimeMatch ? mimeMatch[1] : 'image/webp';
-          const extension = mimeType.split('/')[1] || 'webp';
-          const fileName = `posts/${postData.id}_${Date.now()}.${extension}`;
-
-          const { data: uploadData, error: uploadErr } = await supabase.storage
-            .from('freedom_media')
-            .upload(fileName, buffer, {
-              contentType: mimeType,
-              upsert: true,
-            });
-
-          if (!uploadErr && uploadData) {
-            const { data: publicUrlData } = supabase.storage
-              .from('freedom_media')
-              .getPublicUrl(fileName);
-            if (publicUrlData?.publicUrl) {
-              finalImageUrl = publicUrlData.publicUrl;
-            }
-          }
-        }
-      } catch (storageErr) {
-        console.warn('Storage upload fallback:', storageErr);
-      }
-    }
 
     const safeAuthorAlias = isVerifiedAdmin && postData.is_admin === true
       ? (postData.author_alias || 'Admin')
@@ -261,134 +234,55 @@ export async function POST(req: Request) {
       ? 'Admin'
       : (postData.department?.toLowerCase() === 'admin' ? 'General' : (postData.department || 'General'));
 
-    const insertPayload: any = {
+    const createdAtIso = new Date().toISOString();
+    const insertPayload: Record<string, any> = {
       id: postData.id,
+      title: rawTitle || null,
       author_alias: safeAuthorAlias,
       department: safeDepartment,
-      message: message,
-      color: encodedColor,
-      likes_count: 0, // Never trust client
+      message,
+      color: finalColor,
+      likes_count: 0,
       liked_by_users: [],
-      created_at: new Date().toISOString(),
+      liked_by_profiles: {},
+      comments_count: 0,
+      is_admin: Boolean(isVerifiedAdmin && postData.is_admin === true),
+      is_pinned: Boolean(isVerifiedAdmin && postData.is_admin === true && postData.is_pinned),
+      pinned_at: isVerifiedAdmin && postData.is_admin === true && postData.is_pinned ? createdAtIso : null,
+      status: finalStatus,
+      author_id: postData.author_id || null,
+      author_avatar: postData.author_avatar || null,
+      author_bio: postData.author_bio || null,
+      image_url: finalImageUrl,
+      image_type: finalImageType,
+      dedicated_to: postData.dedicated_to || null,
+      poll_question: postData.poll_question || null,
+      poll_options: Array.isArray(postData.poll_options) ? postData.poll_options : [],
+      song_title: postData.song_title || null,
+      song_artist: postData.song_artist || null,
+      song_image_url: postData.song_image_url || null,
+      song_preview_url: postData.song_preview_url || null,
+      song_link: postData.song_link || null,
+      created_at: createdAtIso,
     };
-    
-    if (isVerifiedAdmin && postData.is_admin === true) {
-      insertPayload.is_admin = true;
-      insertPayload.status = 'approved';
-      if (postData.is_pinned) insertPayload.is_pinned = true;
-    } else {
-      insertPayload.is_admin = false;
-      insertPayload.status = finalStatus;
-    }
 
-    if (postData.author_id) insertPayload.author_id = postData.author_id;
-    if (postData.author_avatar) insertPayload.author_avatar = postData.author_avatar;
-    if (postData.author_bio) insertPayload.author_bio = postData.author_bio;
-    if (finalImageUrl) insertPayload.image_url = finalImageUrl;
-    if (postData.image_type) insertPayload.image_type = postData.image_type;
-    if (postData.dedicated_to) insertPayload.dedicated_to = postData.dedicated_to;
-    if (postData.poll_question) insertPayload.poll_question = postData.poll_question;
-    if (postData.poll_options && postData.poll_options.length > 0) insertPayload.poll_options = postData.poll_options;
-    if (postData.song_title) {
-      insertPayload.song_title = postData.song_title;
-      insertPayload.song_artist = postData.song_artist;
-      insertPayload.song_image_url = postData.song_image_url;
-      insertPayload.song_preview_url = postData.song_preview_url;
-      insertPayload.song_link = postData.song_link;
-    }
-
-    let { error } = await supabase.from('freedom_posts').insert(insertPayload);
-
-    if (error) {
-      console.warn('Supabase Insert initial attempt failed:', error.message);
-
-      // Schema Compatibility Multi-Pass Retries
-      const OPTIONAL_COLUMNS = [
-        'image_url',
-        'image_type',
-        'status',
-        'dedicated_to',
-        'poll_question',
-        'poll_options',
-        'author_id',
-        'author_avatar',
-        'author_bio',
-        'song_title',
-        'song_artist',
-        'song_image_url',
-        'song_preview_url',
-        'song_link',
-      ];
-
-      // Strip only columns explicitly missing or faulty according to error message
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (!error) break;
-        let modified = false;
-        const errLower = (error.message || '').toLowerCase();
-
-        for (const col of OPTIONAL_COLUMNS) {
-          if (insertPayload[col] !== undefined) {
-            // Only strip column if DB error specifically names this column as missing
-            if (errLower.includes(`"${col.toLowerCase()}"`) || errLower.includes(`column ${col.toLowerCase()}`)) {
-              delete insertPayload[col];
-              modified = true;
-            }
-          }
-        }
-
-        // Also ensure color is simplified to 7-character hex if length was an issue
-        if (errLower.includes('varying') || errLower.includes('value too long') || errLower.includes('character varying')) {
-          if (insertPayload.color !== finalColor) {
-            insertPayload.color = finalColor;
-            modified = true;
-          }
-        }
-
-        if (modified) {
-          const retryRes = await supabase.from('freedom_posts').insert(insertPayload);
-          error = retryRes.error;
-        } else {
-          break;
-        }
-      }
-
-      // Final Absolute Core Fallback
-      if (error) {
-        console.warn('Attempting ultimate core payload insert fallback...');
-        const corePayload = {
-          id: postData.id,
-          author_alias: postData.author_alias || 'Anon Student',
-          department: postData.department || 'General',
-          message: message,
-          color: finalColor,
-          likes_count: 0,
-          liked_by_users: [],
-          created_at: new Date().toISOString(),
-        };
-        const finalRetry = await supabase.from('freedom_posts').insert(corePayload);
-        error = finalRetry.error;
-      }
-
-      if (error) {
-        console.error('All insert attempts failed:', error);
-        return NextResponse.json({ 
-          success: false, 
-          error: `Database insert failed: ${error.message}` 
-        }, { status: 500 });
-      }
+    if (adminDb) {
+      await adminDb.collection(COLLECTIONS.FREEDOM_POSTS).doc(postData.id).set(insertPayload);
+    } else if (clientDb) {
+      // Note: Requires firestore.rules to allow create or Firebase Admin SDK configured
+      await setDoc(doc(clientDb, COLLECTIONS.FREEDOM_POSTS, postData.id), insertPayload);
     }
 
     if (!isAdminMode) {
       rateLimitStore.set(cooldownKey, { count: 1, resetAt: now });
     }
 
-    return NextResponse.json({ 
-      success: true, 
+    return NextResponse.json({
+      success: true,
       message: 'Post created successfully.',
       post: insertPayload,
-      imageUrl: finalImageUrl || null,
+      imageUrl: finalImageUrl,
     }, { status: 200 });
-
   } catch (error: any) {
     console.error('Error in freedom-wall/post:', error);
     return NextResponse.json({ success: false, error: error?.message || 'Internal server error.' }, { status: 500 });

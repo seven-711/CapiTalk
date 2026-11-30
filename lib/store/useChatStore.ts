@@ -6,7 +6,25 @@ import { UserProfile, ChatRoom, ChatMessage, QueueFilter, UserReport, FreedomPos
 import { BOT_PARTNERS, BOT_RESPONSES, DepartmentType, getAvatarForPseudonym } from '../constants';
 import { matchmakingEngine } from '../realtime/matchmakingEngine';
 import { roomManager } from '../realtime/roomManager';
-import { supabase, isSupabaseConfigured } from '../supabase/client';
+import { db, isFirebaseConfigured, COLLECTIONS } from '../firebase/client';
+import {
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  QueryDocumentSnapshot,
+  startAfter,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import { checkProfanity } from '../utils/profanityFilter';
 import { getOrCreatePersistentUUID } from '../utils/uuid';
 import { getAdminToken, purgeLegacyAdminKeys } from '../auth/adminAuth';
@@ -19,43 +37,23 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   } catch (e) {}
 }
 
-let activeSupabaseAnnChannel: any = null;
-const pendingBroadcastQueue: { event: string; payload: any }[] = [];
+export function buildNotificationTargetKeys(targetId?: string | null, targetUsername?: string | null): string[] {
+  const keys = new Set<string>();
+  const cleanId = (targetId || '').trim().toLowerCase();
+  const cleanName = (targetUsername || '').trim().toLowerCase().replace(/^@/, '');
+  if (cleanId) keys.add(cleanId);
+  if (cleanName) {
+    keys.add(cleanName);
+    keys.add(`@${cleanName}`);
+  }
+  return Array.from(keys);
+}
 
 export function broadcastGlobalRealtime(event: string, payload: any) {
-  if (!supabase || !isSupabaseConfigured) return;
-  try {
-    if (activeSupabaseAnnChannel && (activeSupabaseAnnChannel.state === 'joined' || activeSupabaseAnnChannel.state === 'joining')) {
-      activeSupabaseAnnChannel.send({
-        type: 'broadcast',
-        event,
-        payload,
-      });
-    } else {
-      pendingBroadcastQueue.push({ event, payload });
-      if (!activeSupabaseAnnChannel) {
-        const chan = supabase.channel('capitalk_global_announcements_v1', {
-          config: { broadcast: { self: true } },
-        });
-        activeSupabaseAnnChannel = chan;
-        chan.subscribe((status: string) => {
-          if (status === 'SUBSCRIBED') {
-            while (pendingBroadcastQueue.length > 0) {
-              const item = pendingBroadcastQueue.shift();
-              if (item) {
-                chan.send({
-                  type: 'broadcast',
-                  event: item.event,
-                  payload: item.payload,
-                });
-              }
-            }
-          }
-        });
-      }
-    }
-  } catch (e) {
-    console.warn('[Global Realtime Broadcast Error]', e);
+  if (broadcastChannel) {
+    try {
+      broadcastChannel.postMessage({ type: event.toUpperCase(), ...(typeof payload === 'object' ? payload : { payload }) });
+    } catch (e) {}
   }
 }
 
@@ -384,6 +382,9 @@ interface ChatStoreState {
   profanityStrikes: number;
   bayotCount: number;
   freedomPosts: FreedomPost[];
+  hasMoreFreedomPosts: boolean;
+  isFetchingMoreFreedomPosts: boolean;
+  loadMoreFreedomPosts: () => Promise<void>;
   feedbackList: UserFeedback[];
   wallNotifications: WallNotification[];
   myPostIds: string[];
@@ -443,7 +444,8 @@ interface ChatStoreState {
   submitFeedback: (input: { category: UserFeedback['category']; rating: number; message: string }) => void;
 
   addWallNotification: (notif: Omit<WallNotification, 'id' | 'created_at' | 'read'>) => void;
-  fetchNotificationsFromSupabase: () => Promise<void>;
+  fetchNotifications: () => Promise<void>;
+  fetchAdminDashboardData: () => Promise<void>;
   markWallNotificationsAsRead: () => void;
   markSingleNotificationAsRead: (id: string) => void;
   clearWallNotifications: () => void;
@@ -581,7 +583,8 @@ export function deduplicateNotificationsList(notifications: WallNotification[]):
 let searchTimer: NodeJS.Timeout | null = null;
 let unsubscribeMatch: (() => void) | null = null;
 let sessionInitialized = false;
-let globalPollInterval: NodeJS.Timeout | null = null;
+let firestoreUnsubs: (() => void)[] = [];
+let firestoreNotifUnsub: (() => void) | null = null;
 export function getPhilippineDateStr(date: Date = new Date()): string {
   try {
     const formatter = new Intl.DateTimeFormat('en-US', {
@@ -598,31 +601,6 @@ export function getPhilippineDateStr(date: Date = new Date()): string {
   } catch {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
-}
-
-export function encodePostColor(post: Partial<FreedomPost>): string {
-  const baseColor = post.color || '#ffc900';
-  const status = post.status || (post.is_admin ? 'approved' : 'pending');
-  const profilesMeta = JSON.stringify(post.liked_by_profiles || {});
-  const pollMeta = (post.poll_options && post.poll_options.length > 0)
-    ? JSON.stringify({ question: post.poll_question || '', options: post.poll_options })
-    : '';
-  const profileMeta = JSON.stringify({
-    avatar: post.author_avatar || '',
-    bio: post.author_bio || '',
-  });
-  const songMeta = post.song_title
-    ? JSON.stringify({
-        title: post.song_title,
-        artist: post.song_artist || '',
-        image: post.song_image_url || '',
-        preview: post.song_preview_url || '',
-        link: post.song_link || '',
-        dedicated_to: post.dedicated_to || '',
-      })
-    : '';
-
-  return `${baseColor}||${status}||${profilesMeta}||${pollMeta}||${profileMeta}||${songMeta}`;
 }
 
 export function mapDbRowToPost(row: any, existingLocal?: FreedomPost): FreedomPost {
@@ -677,6 +655,7 @@ export function mapDbRowToPost(row: any, existingLocal?: FreedomPost): FreedomPo
 
   return {
     id: row.id,
+    title: row.title || existingLocal?.title || undefined,
     author_id: row.author_id,
     author_alias: row.author_alias || 'Anon Student',
     department: row.department || 'General',
@@ -687,6 +666,7 @@ export function mapDbRowToPost(row: any, existingLocal?: FreedomPost): FreedomPo
     likes_count: useLikedBy.length,
     liked_by_users: useLikedBy,
     liked_by_profiles: { ...(existingLocal?.liked_by_profiles || {}), ...dbProfiles },
+    comments_count: typeof row.comments_count === 'number' ? row.comments_count : existingLocal?.comments_count,
     is_admin: !!row.is_admin,
     is_pinned: !!row.is_pinned,
     pinned_at: row.pinned_at || undefined,
@@ -828,9 +808,10 @@ export const useChatStore = create<ChatStoreState>()(
             try {
               const raw = localStorage.getItem('capitalk_recent_partners_v1');
               if (raw) {
-                const list: { partnerId: string; timestamp: number }[] = JSON.parse(raw);
-                const now = Date.now();
-                return list.filter((p) => p && p.partnerId && now - p.timestamp < 180000).map((p) => p.partnerId);
+                const list: any[] = JSON.parse(raw);
+                return list
+                  .map((p) => (typeof p === 'string' ? p : p?.partnerId))
+                  .filter(Boolean);
               }
             } catch (e) {}
             return [];
@@ -843,20 +824,38 @@ export const useChatStore = create<ChatStoreState>()(
         if (typeof window !== 'undefined') {
           try {
             const raw = localStorage.getItem('capitalk_recent_partners_v1');
-            if (raw) existingItems = JSON.parse(raw);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              existingItems = (Array.isArray(parsed) ? parsed : [])
+                .map((p: any) => (typeof p === 'string' ? { partnerId: p, timestamp: now } : p))
+                .filter((p: any) => p && p.partnerId);
+            }
           } catch (e) {}
         }
-        // Prune entries older than 3 minutes (180,000ms) and avoid duplicate of current partner
-        existingItems = existingItems.filter((p) => p && p.partnerId && p.partnerId !== partnerId && now - p.timestamp < 180000);
+        // Persist skipped partner across sessions (no 3-minute expiry)
+        existingItems = existingItems.filter((p) => p.partnerId !== partnerId);
         existingItems.unshift({ partnerId, timestamp: now });
-        // Retain last 5 recent partners
-        existingItems = existingItems.slice(0, 5);
+        existingItems = existingItems.slice(0, 500);
         const updatedIds = existingItems.map((p) => p.partnerId);
         set({ recentPartnerIds: updatedIds });
         if (typeof window !== 'undefined') {
           try {
             localStorage.setItem('capitalk_recent_partners_v1', JSON.stringify(existingItems));
           } catch (e) {}
+        }
+
+        // Persist skipped partner to Firestore `users` document so skipping survives reloads/devices
+        const curUser = get().currentUser;
+        if (isFirebaseConfigured && db && curUser?.id) {
+          setDoc(
+            doc(db, COLLECTIONS.USERS, curUser.id),
+            {
+              id: curUser.id,
+              skipped_partner_ids: arrayUnion(partnerId),
+              updated_at: new Date().toISOString(),
+            },
+            { merge: true }
+          ).catch(() => {});
         }
       },
 
@@ -1128,37 +1127,23 @@ export const useChatStore = create<ChatStoreState>()(
         broadcastGlobalRealtime('friend_request_incoming', payload);
         matchmakingEngine.send(payload);
 
-        if (supabase && isSupabaseConfigured) {
+        if (db && isFirebaseConfigured) {
           try {
-            const notifEntries = [
-              {
-                id: 'notif_fr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-                target_user_id: partnerProfile.id,
-                post_id: 'fr_' + Date.now(),
-                type: 'friend_request',
-                actor_alias: `@${currentUser.username}`,
-                actor_username: currentUser.username,
-                actor_department: currentUser.department,
-                actor_avatar: currentUser.avatar_url || getAvatarForPseudonym(currentUser.username),
-                message_snippet: `Sent you a friend request.`,
-                read: false,
-              },
-            ];
-            if (partnerProfile.username && partnerProfile.username !== partnerProfile.id) {
-              notifEntries.push({
-                id: 'notif_fru_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-                target_user_id: partnerProfile.username,
-                post_id: 'fr_' + Date.now(),
-                type: 'friend_request',
-                actor_alias: `@${currentUser.username}`,
-                actor_username: currentUser.username,
-                actor_department: currentUser.department,
-                actor_avatar: currentUser.avatar_url || getAvatarForPseudonym(currentUser.username),
-                message_snippet: `Sent you a friend request.`,
-                read: false,
-              });
-            }
-            supabase.from('notifications').insert(notifEntries).then(() => {}, () => {});
+            const notifId = 'notif_fr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+            setDoc(doc(db, COLLECTIONS.NOTIFICATIONS, notifId), {
+              id: notifId,
+              target_user_id: partnerProfile.id,
+              target_keys: buildNotificationTargetKeys(partnerProfile.id, partnerProfile.username),
+              post_id: 'fr_' + currentUser.id,
+              type: 'friend_request',
+              actor_alias: `@${currentUser.username}`,
+              actor_username: currentUser.username,
+              actor_department: currentUser.department,
+              actor_avatar: currentUser.avatar_url || getAvatarForPseudonym(currentUser.username),
+              message_snippet: 'Sent you a friend request.',
+              read: false,
+              created_at: new Date().toISOString(),
+            }).catch(() => {});
           } catch (e) {}
         }
 
@@ -1249,17 +1234,6 @@ export const useChatStore = create<ChatStoreState>()(
             }
             broadcastGlobalRealtime('connection_added_two_way', syncPayload);
             matchmakingEngine.send(syncPayload);
-
-            if (supabase && isSupabaseConfigured) {
-              try {
-                const globalChan = supabase.channel('capitalk_global_announcements_v1');
-                globalChan.send({
-                  type: 'broadcast',
-                  event: 'connection_added_two_way',
-                  payload: syncPayload,
-                });
-              } catch (e) {}
-            }
 
             try {
               roomManager.sendFriendAddSignal(currentUser);
@@ -1352,37 +1326,23 @@ export const useChatStore = create<ChatStoreState>()(
           matchmakingEngine.send(acceptPayload);
           matchmakingEngine.send({ ...acceptPayload, type: 'CONNECTION_ACCEPTED_TWO_WAY' });
 
-          if (supabase && isSupabaseConfigured) {
+          if (db && isFirebaseConfigured) {
             try {
-              const notifEntries = [
-                {
-                  id: 'notif_fa_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-                  target_user_id: req.sender_id,
-                  post_id: 'fa_' + Date.now(),
-                  type: 'friend_accept',
-                  actor_alias: `@${currentUser.username}`,
-                  actor_username: currentUser.username,
-                  actor_department: currentUser.department,
-                  actor_avatar: currentUser.avatar_url || getAvatarForPseudonym(currentUser.username),
-                  message_snippet: `Accepted your friend request! You can now send direct messages.`,
-                  read: false,
-                },
-              ];
-              if (req.sender_username && req.sender_username !== req.sender_id) {
-                notifEntries.push({
-                  id: 'notif_fau_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-                  target_user_id: req.sender_username,
-                  post_id: 'fa_' + Date.now(),
-                  type: 'friend_accept',
-                  actor_alias: `@${currentUser.username}`,
-                  actor_username: currentUser.username,
-                  actor_department: currentUser.department,
-                  actor_avatar: currentUser.avatar_url || getAvatarForPseudonym(currentUser.username),
-                  message_snippet: `Accepted your friend request! You can now send direct messages.`,
-                  read: false,
-                });
-              }
-              supabase.from('notifications').insert(notifEntries).then(() => {}, () => {});
+              const notifId = 'notif_fa_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+              setDoc(doc(db, COLLECTIONS.NOTIFICATIONS, notifId), {
+                id: notifId,
+                target_user_id: req.sender_id,
+                target_keys: buildNotificationTargetKeys(req.sender_id, req.sender_username),
+                post_id: 'fa_' + currentUser.id,
+                type: 'friend_accept',
+                actor_alias: `@${currentUser.username}`,
+                actor_username: currentUser.username,
+                actor_department: currentUser.department,
+                actor_avatar: currentUser.avatar_url || getAvatarForPseudonym(currentUser.username),
+                message_snippet: 'Accepted your friend request! You can now send direct messages.',
+                read: false,
+                created_at: new Date().toISOString(),
+              }).catch(() => {});
             } catch (e) {}
           }
           try {
@@ -1679,34 +1639,64 @@ export const useChatStore = create<ChatStoreState>()(
             broadcastChannel.postMessage({ type: 'WALL_NOTIFICATIONS_UPDATE', notifications: updated });
           } catch (e) {}
         }
-        if (supabase && isSupabaseConfigured) {
+        if (db && isFirebaseConfigured) {
           try {
             const user = get().currentUser;
             const currentUserId = user ? user.id : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') || 'anon' : 'anon');
-            supabase
-              .from('notifications')
-              .insert({
-                id: newNotif.id,
-                target_user_id: currentUserId,
-                post_id: newNotif.post_id,
-                type: newNotif.type,
-                actor_alias: newNotif.actor_alias,
-                actor_department: newNotif.actor_department,
-                message_snippet: newNotif.message_snippet,
-                comment_text: newNotif.comment_text,
-                admin_remark: newNotif.admin_remark,
-                read: newNotif.read,
-                created_at: newNotif.created_at,
-              })
-              .then(() => {}, () => {});
+            setDoc(doc(db, COLLECTIONS.NOTIFICATIONS, newNotif.id), {
+              id: newNotif.id,
+              target_user_id: currentUserId,
+              target_keys: buildNotificationTargetKeys(currentUserId, user?.username),
+              post_id: newNotif.post_id,
+              type: newNotif.type,
+              actor_alias: newNotif.actor_alias,
+              actor_username: newNotif.actor_username || null,
+              actor_avatar: newNotif.actor_avatar || null,
+              actor_department: newNotif.actor_department || null,
+              message_snippet: newNotif.message_snippet,
+              comment_text: newNotif.comment_text || null,
+              admin_remark: newNotif.admin_remark || null,
+              read: newNotif.read,
+              created_at: newNotif.created_at,
+            }).catch(() => {});
           } catch (e) {}
         }
 
         set({ wallNotifications: updated });
       },
 
-      fetchNotificationsFromSupabase: async () => {
-        if (!supabase || !isSupabaseConfigured) return;
+      fetchAdminDashboardData: async () => {
+        if (typeof window === 'undefined') return;
+        const token = getAdminToken();
+        if (!token) return;
+        try {
+          const res = await fetch('/api/admin/dashboard', {
+            headers: { 'x-admin-token': token },
+          });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.success) {
+            const updates: Partial<ChatStoreState> = {};
+            if (Array.isArray(data.reports)) {
+              updates.reports = data.reports;
+              try { localStorage.setItem('capitalk_shared_reports_v5', JSON.stringify(data.reports)); } catch (e) {}
+            }
+            if (Array.isArray(data.feedback)) {
+              updates.feedbackList = data.feedback;
+              try { localStorage.setItem('capitalk_feedback_v1', JSON.stringify(data.feedback)); } catch (e) {}
+            }
+            if (Array.isArray(data.bannedUsers)) {
+              const dbBans = data.bannedUsers.flatMap((b: any) => [b.user_id, b.device_id, b.ip_address, b.username]).filter(Boolean);
+              updates.bannedUserIds = dbBans;
+              try { localStorage.setItem('capitalk_shared_bans_v5', JSON.stringify(dbBans)); } catch (e) {}
+            }
+            set(updates);
+          }
+        } catch (e) {}
+      },
+
+      fetchNotifications: async () => {
+        if (!db || !isFirebaseConfigured) return;
         try {
           const store = get();
           const myUser = store.currentUser;
@@ -1715,21 +1705,20 @@ export const useChatStore = create<ChatStoreState>()(
 
           if (!myId && !myName) return;
 
-          let query = supabase.from('notifications').select('*');
-          if (myId && myName) {
-            query = query.or(`target_user_id.eq.${myId},target_user_id.eq.${myName},target_user_id.eq.@${myName}`);
-          } else if (myId) {
-            query = query.eq('target_user_id', myId);
-          } else if (myName) {
-            query = query.or(`target_user_id.eq.${myName},target_user_id.eq.@${myName}`);
-          }
+          const lookupKey = (myId || myName).toLowerCase();
+          const notifQ = query(
+            collection(db, COLLECTIONS.NOTIFICATIONS),
+            where('target_keys', 'array-contains', lookupKey),
+            orderBy('created_at', 'desc'),
+            limit(30)
+          );
+          const snap = await getDocs(notifQ);
+          const data = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[];
 
           const clearedAtStr = typeof window !== 'undefined' ? localStorage.getItem('capitalk_notifications_cleared_at_v1') : null;
           const clearedAtMs = clearedAtStr ? new Date(clearedAtStr).getTime() : 0;
 
-          const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
-          if (!error && Array.isArray(data)) {
-            // Build map of already-read notifications from local state
+          if (Array.isArray(data)) {
             const currentWall = get().wallNotifications || [];
             const locallyReadIds = new Set<string>();
             const locallyReadSigs = new Set<string>();
@@ -1747,7 +1736,6 @@ export const useChatStore = create<ChatStoreState>()(
             const filteredData = clearedAtMs > 0
               ? data.filter((row) => {
                   const rowTime = new Date(row.created_at || 0).getTime();
-                  // If created before clearedAt and not present in currentWall, ignore it
                   if (rowTime <= clearedAtMs && !currentWall.some((n) => n.id === row.id)) {
                     return false;
                   }
@@ -1788,13 +1776,12 @@ export const useChatStore = create<ChatStoreState>()(
               };
             });
 
-            // If there were rows in Supabase that the user had marked read locally, sync them to Supabase in the background
-            if (unreadToSyncInDb.length > 0) {
-              supabase
-                .from('notifications')
-                .update({ read: true })
-                .in('id', unreadToSyncInDb)
-                .then(() => {}, () => {});
+            if (unreadToSyncInDb.length > 0 && db) {
+              const batch = writeBatch(db);
+              unreadToSyncInDb.slice(0, 50).forEach((id) => {
+                batch.update(doc(db!, COLLECTIONS.NOTIFICATIONS, id), { read: true });
+              });
+              batch.commit().catch(() => {});
             }
 
             // Process unhandled friend requests
@@ -1829,7 +1816,7 @@ export const useChatStore = create<ChatStoreState>()(
               }
             }
 
-            // Process friend acceptances (sync kept connection and clear pending outgoing request)
+            // Process friend acceptances
             const friendAccepts = filteredData.filter((row) => row.type === 'friend_accept');
             if (friendAccepts.length > 0) {
               const latestAccept = friendAccepts[0];
@@ -1895,27 +1882,13 @@ export const useChatStore = create<ChatStoreState>()(
         }
         set({ wallNotifications: updated });
 
-        // Update database rows so subsequent queries don't fetch read=false
-        if (supabase && isSupabaseConfigured) {
+        if (db && isFirebaseConfigured && unreadIds.length > 0) {
           try {
-            const store = get();
-            const myUser = store.currentUser;
-            const myId = (myUser?.id || (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') : '') || '').trim();
-            const myName = (myUser?.username || (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') : '') || '').trim().replace(/^@/, '');
-
-            if (unreadIds.length > 0) {
-              supabase.from('notifications').update({ read: true }).in('id', unreadIds).then(() => {}, () => {});
-            } else if (myId || myName) {
-              let updateQuery = supabase.from('notifications').update({ read: true });
-              if (myId && myName) {
-                updateQuery = updateQuery.or(`target_user_id.eq.${myId},target_user_id.eq.${myName},target_user_id.eq.@${myName}`);
-              } else if (myId) {
-                updateQuery = updateQuery.eq('target_user_id', myId);
-              } else if (myName) {
-                updateQuery = updateQuery.or(`target_user_id.eq.${myName},target_user_id.eq.@${myName}`);
-              }
-              updateQuery.then(() => {}, () => {});
-            }
+            const batch = writeBatch(db);
+            unreadIds.slice(0, 50).forEach((id) => {
+              batch.update(doc(db!, COLLECTIONS.NOTIFICATIONS, id), { read: true });
+            });
+            batch.commit().catch(() => {});
           } catch (e) {}
         }
       },
@@ -1937,11 +1910,8 @@ export const useChatStore = create<ChatStoreState>()(
         }
         set({ wallNotifications: updated });
 
-        // Update database row in Supabase
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase.from('notifications').update({ read: true }).eq('id', id).then(() => {}, () => {});
-          } catch (e) {}
+        if (db && isFirebaseConfigured) {
+          updateDoc(doc(db, COLLECTIONS.NOTIFICATIONS, id), { read: true }).catch(() => {});
         }
       },
 
@@ -1963,26 +1933,13 @@ export const useChatStore = create<ChatStoreState>()(
         }
         set({ wallNotifications: [] });
 
-        if (supabase && isSupabaseConfigured) {
+        if (db && isFirebaseConfigured && ids.length > 0) {
           try {
-            const store = get();
-            const myUser = store.currentUser;
-            const myId = (myUser?.id || (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') : '') || '').trim();
-            const myName = (myUser?.username || (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') : '') || '').trim().replace(/^@/, '');
-
-            if (ids.length > 0) {
-              supabase.from('notifications').delete().in('id', ids).then(() => {}, () => {});
-            } else if (myId || myName) {
-              let deleteQuery = supabase.from('notifications').delete();
-              if (myId && myName) {
-                deleteQuery = deleteQuery.or(`target_user_id.eq.${myId},target_user_id.eq.${myName},target_user_id.eq.@${myName}`);
-              } else if (myId) {
-                deleteQuery = deleteQuery.eq('target_user_id', myId);
-              } else if (myName) {
-                deleteQuery = deleteQuery.or(`target_user_id.eq.${myName},target_user_id.eq.@${myName}`);
-              }
-              deleteQuery.then(() => {}, () => {});
-            }
+            const batch = writeBatch(db);
+            ids.slice(0, 50).forEach((id) => {
+              batch.delete(doc(db!, COLLECTIONS.NOTIFICATIONS, id));
+            });
+            batch.commit().catch(() => {});
           } catch (e) {}
         }
       },
@@ -2054,6 +2011,9 @@ export const useChatStore = create<ChatStoreState>()(
       profanityStrikes: 0,
       bayotCount: 0,
       freedomPosts: [],
+      hasMoreFreedomPosts: true,
+      isFetchingMoreFreedomPosts: false,
+      loadMoreFreedomPosts: async () => {},
 
       loudspeakerBookings: [],
       activeLoudspeaker: null,
@@ -2277,166 +2237,270 @@ export const useChatStore = create<ChatStoreState>()(
               localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(DEMO_FREEDOM_POSTS));
             }
 
-            // Sync Freedom Wall posts from Supabase PostgreSQL Database across all devices
-            if (supabase && isSupabaseConfigured) {
-              try {
-                supabase
-                  .from('freedom_posts')
-                  .select('*')
-                  .order('created_at', { ascending: false })
-                  .then(({ data, error }) => {
-                    if (data && data.length > 0 && !error) {
-                      const localMap = new Map((get().freedomPosts || []).map((p) => [p.id, p]));
-                      const loadedFromDb: FreedomPost[] = data.map((row: any) => mapDbRowToPost(row, localMap.get(row.id)));
-                      set({ freedomPosts: loadedFromDb });
-                      localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(loadedFromDb));
-                    }
-                  }, () => {});
-              } catch (e) {}
+            // Sync from Cloud Firestore across all devices (bounded onSnapshot, zero polling)
+            if (db && isFirebaseConfigured) {
+              firestoreUnsubs.forEach((unsub) => { try { unsub(); } catch (e) {} });
+              firestoreUnsubs = [];
 
-              // Sync Loudspeaker Bookings from Supabase Database for cross-device & persistent consistency
-              try {
-                supabase
-                  .from('loudspeaker_bookings')
-                  .select('*')
-                  .order('created_at', { ascending: false })
-                  .limit(50)
-                  .then(({ data, error }) => {
-                    if (data && data.length > 0 && !error) {
-                      const dbBookings: LoudspeakerBooking[] = data
-                        .filter((row: any) => row.id !== 'ls_sample_1')
-                        .map((row: any) => ({
-                          id: row.id,
-                          user_id: row.user_id || 'anon',
-                          author_alias: row.author_alias || 'Anonymous Student',
-                          department: row.department || 'College of Arts and Sciences',
-                          message: row.message,
-                          theme_color: row.theme_color || '#701a31',
-                          song_title: row.song_title || undefined,
-                          song_artist: row.song_artist || undefined,
-                          scheduled_at: row.scheduled_at,
-                          slot_label: row.slot_label || 'Broadcast Slot',
-                          duration_seconds: row.duration_seconds || 30,
-                          status: row.status || 'scheduled',
-                          reaction_counts: row.reaction_counts || { fire: 0, heart: 0, clap: 0, horn: 0 },
-                          created_at: row.created_at || new Date().toISOString(),
-                        }));
-
-                      const localBookings = (get().loudspeakerBookings || []).filter((b) => b.id !== 'ls_sample_1');
-                      const bookingMap = new Map<string, LoudspeakerBooking>();
-                      localBookings.forEach((b) => bookingMap.set(b.id, b));
-                      dbBookings.forEach((b) => bookingMap.set(b.id, b));
-                      const mergedBookings = Array.from(bookingMap.values());
-
-                      const now = Date.now();
-                      const currentlyLive = mergedBookings.find((b) => {
-                        if (b.status === 'cancelled' || b.status === 'completed') return false;
-                        const schedTime = new Date(b.scheduled_at).getTime();
-                        const durMs = (b.duration_seconds || 30) * 1000;
-                        return schedTime <= now && (schedTime + durMs) > now;
-                      });
-
-                      set({
-                        loudspeakerBookings: mergedBookings,
-                        activeLoudspeaker: currentlyLive ? { ...currentlyLive, status: 'live' } : null,
-                      });
-                      try {
-                        localStorage.setItem('capitalk_shared_loudspeaker_v1', JSON.stringify(mergedBookings));
-                      } catch (e) {}
-                    }
-                  }, () => {});
-              } catch (e) {}
-
-              // Sync bidirectional block list from Supabase Database
+              // 0. Hydrate persistent skipped partners from Firestore `users/{id}`
               try {
                 const user = get().currentUser;
-                if (user) {
-                  supabase
-                    .from('blocks')
-                    .select('*')
-                    .or(`blocker_id.eq.${user.id},blocked_id.eq.${user.id}`)
-                    .then(({ data, error }) => {
-                      if (data && data.length > 0 && !error) {
-                        const dbBlockedIds = data.map((b: any) => b.blocker_id === user.id ? b.blocked_id : b.blocker_id);
-                        const currentBlocked = get().blockedUserIds;
-                        const merged = [...new Set([...currentBlocked, ...dbBlockedIds])];
-                        set({ blockedUserIds: merged });
+                if (user?.id) {
+                  getDoc(doc(db, COLLECTIONS.USERS, user.id))
+                    .then((userSnap) => {
+                      if (userSnap.exists()) {
+                        const data = userSnap.data();
+                        if (Array.isArray(data?.skipped_partner_ids) && data.skipped_partner_ids.length > 0) {
+                          const existing = get().recentPartnerIds || [];
+                          const mergedSkipped = Array.from(new Set([...existing, ...data.skipped_partner_ids])).slice(0, 500);
+                          set({ recentPartnerIds: mergedSkipped });
+                          try {
+                            localStorage.setItem(
+                              'capitalk_recent_partners_v1',
+                              JSON.stringify(mergedSkipped.map((id) => ({ partnerId: id, timestamp: Date.now() })))
+                            );
+                          } catch (e) {}
+                        }
                       }
-                    }, () => {});
+                    })
+                    .catch(() => {});
                 }
               } catch (e) {}
 
-              // Sync banned users list from Supabase Database (authoritative source of truth)
-              try {
-                supabase
-                  .from('banned_users')
-                  .select('user_id, device_id, ip_address, username')
-                  .then(({ data, error }) => {
-                    if (!error && Array.isArray(data)) {
-                      const dbBans = data.flatMap((b: any) => [b.user_id, b.device_id, b.ip_address, b.username]).filter(Boolean);
-                      set({ bannedUserIds: dbBans });
-                      if (typeof window !== 'undefined') {
-                        localStorage.setItem('capitalk_shared_bans_v5', JSON.stringify(dbBans));
-                      }
+              // 1. Live Freedom Wall posts (limit 1000, newest first; older pages loaded on demand)
+              // Cursor for load-more pagination
+              let lastFreedomDoc: QueryDocumentSnapshot | null = null;
+              let hasPaginatedMore = false;
+
+              const applyFreedomSnap = (dbDocs: QueryDocumentSnapshot[], append: boolean) => {
+                const store = get();
+                const localMap = new Map(store.freedomPosts.map((p) => [p.id, p]));
+                const newRows = dbDocs.map((d) => ({ id: d.id, ...d.data() }));
+                const newIds = new Set(newRows.map((r) => r.id));
+
+                const loadedFromDb = newRows.map((row) => mapDbRowToPost(row, localMap.get(row.id)));
+                const oldestLoadedTime = loadedFromDb.length > 0
+                  ? Math.min(...loadedFromDb.map((p) => new Date(p.created_at).getTime()))
+                  : Infinity;
+
+                const base = append
+                  ? store.freedomPosts.filter((p) => !newIds.has(p.id))
+                  : store.freedomPosts.filter((p) => {
+                      if (newIds.has(p.id)) return false;
+                      if (p.status === 'pending') return true;
+                      return hasPaginatedMore && new Date(p.created_at).getTime() < oldestLoadedTime;
+                    });
+
+                const finalPosts = [...base, ...loadedFromDb].sort(
+                  (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+                );
+
+                const currentUserId = store.currentUser
+                  ? store.currentUser.id
+                  : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') || getOrCreatePersistentUUID() : '');
+                const currentUsername = store.currentUser
+                  ? store.currentUser.username
+                  : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') || '' : '');
+                const existingMyPostIds = store.myPostIds || [];
+                const existingMyPseudonyms = store.myPseudonyms || [];
+
+                const discoveredPseudonyms: string[] = [];
+                if (currentUsername) discoveredPseudonyms.push(currentUsername.replace(/^@/, '').trim());
+
+                finalPosts.forEach((p) => {
+                  if (p.author_id && currentUserId && p.author_id === currentUserId) {
+                    const clean = p.author_alias?.replace(/^@/, '').trim();
+                    if (clean && clean.toLowerCase() !== 'anon' && clean.toLowerCase() !== 'anon student') {
+                      discoveredPseudonyms.push(clean);
                     }
-                  }, () => {});
+                  }
+                });
 
-                // Supabase Realtime subscription to banned_users table for instant eviction AND instant unban
-                const bannedChannel = supabase
-                  .channel('public:banned_users')
-                  .on('postgres_changes', { event: '*', schema: 'public', table: 'banned_users' }, (payload: any) => {
-                    if (payload.eventType === 'INSERT') {
-                      const newBan = payload.new;
-                      if (newBan) {
-                        const store = get();
-                        const myUserId = store.currentUser?.id?.toLowerCase();
-                        const myUsername = store.currentUser?.username?.toLowerCase();
-                        const myDeviceId = typeof window !== 'undefined' ? localStorage.getItem('capitalk_anon_user_id') : null;
-                        const myIp = store.clientIp;
+                const mergedPseudonyms = Array.from(new Set([...existingMyPseudonyms, ...discoveredPseudonyms])).filter(Boolean);
+                const allCleanAliases = mergedPseudonyms.map((p) => p.toLowerCase());
 
-                        const targetUser = newBan.user_id?.toLowerCase();
-                        const targetName = newBan.username?.toLowerCase();
-                        const targetDevice = newBan.device_id;
-                        const targetIp = newBan.ip_address;
-
-                        const isBanned =
-                          (targetUser && (targetUser === myUserId || targetUser === myUsername)) ||
-                          (targetName && (targetName === myUsername || targetName === myUserId)) ||
-                          (targetDevice && targetDevice === myDeviceId) ||
-                          (targetIp && targetIp === myIp);
-
-                        if (isBanned) {
-                          try { get().cancelSearch(); } catch (e) {}
-                          try { roomManager.leaveRoom(); } catch (e) {}
-                          set({
-                            viewState: 'ceased',
-                            banReason: newBan.reason || 'Account or IP address restricted by CapiTalk Administrator.',
-                          });
-                          if (typeof window !== 'undefined') {
-                            localStorage.setItem('capitalk_is_banned', 'true');
-                          }
-                        }
-                      }
-                    } else if (payload.eventType === 'DELETE') {
-                      // Realtime unban event from Supabase database
-                      get().checkBanStatus();
-                      if (supabase) {
-                        supabase
-                          .from('banned_users')
-                          .select('user_id, device_id, ip_address, username')
-                          .then(({ data, error }) => {
-                            if (!error && Array.isArray(data)) {
-                              const dbBans = data.flatMap((b: any) => [b.user_id, b.device_id, b.ip_address, b.username]).filter(Boolean);
-                              set({ bannedUserIds: dbBans });
-                              if (typeof window !== 'undefined') {
-                                localStorage.setItem('capitalk_shared_bans_v5', JSON.stringify(dbBans));
-                              }
-                            }
-                          }, () => {});
-                      }
-                    }
+                const myIdsFromAll = finalPosts
+                  .filter((p) => {
+                    if (existingMyPostIds.includes(p.id)) return true;
+                    if (p.author_id && currentUserId && p.author_id === currentUserId) return true;
+                    const cleanAlias = p.author_alias?.replace(/^@/, '').trim().toLowerCase();
+                    if (cleanAlias && allCleanAliases.includes(cleanAlias)) return true;
+                    return false;
                   })
-                  .subscribe();
+                  .map((p) => p.id);
+
+                const mergedMyPostIds = Array.from(new Set([...existingMyPostIds, ...myIdsFromAll]));
+                set({ freedomPosts: finalPosts, myPostIds: mergedMyPostIds, myPseudonyms: mergedPseudonyms });
+                try {
+                  localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(finalPosts));
+                  localStorage.setItem('capitalk_my_post_ids_v1', JSON.stringify(mergedMyPostIds));
+                  localStorage.setItem('capitalk_my_pseudonyms_v1', JSON.stringify(mergedPseudonyms));
+                } catch (e) {}
+              };
+
+              try {
+                const postsQ = query(
+                  collection(db, COLLECTIONS.FREEDOM_POSTS),
+                  orderBy('created_at', 'desc'),
+                  limit(1000)
+                );
+                const unsubPosts = onSnapshot(postsQ, (snap) => {
+                  if (!hasPaginatedMore) {
+                    if (snap.docs.length > 0) lastFreedomDoc = snap.docs[snap.docs.length - 1];
+                    set({ hasMoreFreedomPosts: snap.docs.length === 1000 });
+                  }
+                  applyFreedomSnap(snap.docs, false);
+                });
+                firestoreUnsubs.push(unsubPosts);
+              } catch (e) {}
+
+              // Wire loadMoreFreedomPosts now that lastFreedomDoc is in closure scope
+              set({
+                loadMoreFreedomPosts: async () => {
+                  if (!db || !lastFreedomDoc || get().isFetchingMoreFreedomPosts) return;
+                  set({ isFetchingMoreFreedomPosts: true });
+                  try {
+                    const moreQ = query(
+                      collection(db, COLLECTIONS.FREEDOM_POSTS),
+                      orderBy('created_at', 'desc'),
+                      startAfter(lastFreedomDoc),
+                      limit(250)
+                    );
+                    const snap = await getDocs(moreQ);
+                    hasPaginatedMore = true;
+                    if (snap.docs.length > 0) lastFreedomDoc = snap.docs[snap.docs.length - 1];
+                    set({ hasMoreFreedomPosts: snap.docs.length === 250 });
+                    applyFreedomSnap(snap.docs, true);
+                  } catch (e) {
+                    // ignore
+                  } finally {
+                    set({ isFetchingMoreFreedomPosts: false });
+                  }
+                },
+              });
+
+              // 2. Live Loudspeaker Bookings (limit 25)
+              try {
+                const lsQ = query(
+                  collection(db, COLLECTIONS.LOUDSPEAKER_BOOKINGS),
+                  orderBy('created_at', 'desc'),
+                  limit(25)
+                );
+                const unsubLs = onSnapshot(lsQ, (snap) => {
+                  const dbBookings: LoudspeakerBooking[] = snap.docs
+                    .map((d) => ({ id: d.id, ...d.data() } as any))
+                    .filter((row: any) => row.id !== 'ls_sample_1')
+                    .map((row: any) => ({
+                      id: row.id,
+                      user_id: row.user_id || 'anon',
+                      author_alias: row.author_alias || 'Anonymous Student',
+                      department: row.department || 'College of Arts and Sciences',
+                      message: row.message,
+                      theme_color: row.theme_color || '#701a31',
+                      song_title: row.song_title || undefined,
+                      song_artist: row.song_artist || undefined,
+                      scheduled_at: row.scheduled_at,
+                      slot_label: row.slot_label || 'Broadcast Slot',
+                      duration_seconds: row.duration_seconds || 30,
+                      status: row.status || 'scheduled',
+                      reaction_counts: row.reaction_counts || { fire: 0, heart: 0, clap: 0, horn: 0 },
+                      created_at: row.created_at || new Date().toISOString(),
+                    }));
+
+                  const localBookings = (get().loudspeakerBookings || []).filter((b) => b.id !== 'ls_sample_1');
+                  const bookingMap = new Map<string, LoudspeakerBooking>();
+                  localBookings.forEach((b) => bookingMap.set(b.id, b));
+                  dbBookings.forEach((b) => bookingMap.set(b.id, b));
+                  const mergedBookings = Array.from(bookingMap.values());
+
+                  const now = Date.now();
+                  const currentlyLive = mergedBookings.find((b) => {
+                    if (b.status === 'cancelled' || b.status === 'completed') return false;
+                    const schedTime = new Date(b.scheduled_at).getTime();
+                    const durMs = (b.duration_seconds || 30) * 1000;
+                    return schedTime <= now && (schedTime + durMs) > now;
+                  });
+
+                  const prevActive = get().activeLoudspeaker;
+                  if (currentlyLive && (!prevActive || prevActive.id !== currentlyLive.id)) {
+                    try { playLoudspeakerChime(); } catch (e) {}
+                  }
+
+                  set({
+                    loudspeakerBookings: mergedBookings,
+                    activeLoudspeaker: currentlyLive ? { ...currentlyLive, status: 'live' } : prevActive,
+                  });
+                  try {
+                    localStorage.setItem('capitalk_shared_loudspeaker_v1', JSON.stringify(mergedBookings));
+                  } catch (e) {}
+                });
+                firestoreUnsubs.push(unsubLs);
+              } catch (e) {}
+
+              // 3. Bidirectional block list (one-time fetch on session start)
+              try {
+                const user = get().currentUser;
+                if (user?.id) {
+                  Promise.all([
+                    getDocs(query(collection(db, COLLECTIONS.BLOCKS), where('blocker_id', '==', user.id), limit(100))),
+                    getDocs(query(collection(db, COLLECTIONS.BLOCKS), where('blocked_id', '==', user.id), limit(100))),
+                  ])
+                    .then(([s1, s2]) => {
+                      const dbBlockedIds: string[] = [];
+                      s1.forEach((d) => { const b = d.data(); if (b?.blocked_id) dbBlockedIds.push(b.blocked_id); });
+                      s2.forEach((d) => { const b = d.data(); if (b?.blocker_id) dbBlockedIds.push(b.blocker_id); });
+                      if (dbBlockedIds.length > 0) {
+                        const currentBlocked = get().blockedUserIds;
+                        set({ blockedUserIds: [...new Set([...currentBlocked, ...dbBlockedIds])] });
+                      }
+                    })
+                    .catch(() => {});
+                }
+              } catch (e) {}
+
+              // 4. Live banned_users listener (limit 100) for instant eviction & unban
+              try {
+                const bansQ = query(collection(db, COLLECTIONS.BANNED_USERS), limit(100));
+                const unsubBans = onSnapshot(bansQ, (snap) => {
+                  const rows = snap.docs.map((d) => d.data());
+                  const dbBans = rows.flatMap((b: any) => [b.user_id, b.device_id, b.ip_address, b.username]).filter(Boolean);
+                  set({ bannedUserIds: dbBans });
+                  if (typeof window !== 'undefined') {
+                    try { localStorage.setItem('capitalk_shared_bans_v5', JSON.stringify(dbBans)); } catch (e) {}
+                  }
+
+                  const store = get();
+                  const myUserId = store.currentUser?.id?.toLowerCase();
+                  const myUsername = store.currentUser?.username?.toLowerCase();
+                  const myDeviceId = typeof window !== 'undefined' ? localStorage.getItem('capitalk_anon_user_id') : null;
+                  const myIp = store.clientIp;
+
+                  const matchedBan = rows.find((b: any) => {
+                    const targetUser = b.user_id?.toLowerCase();
+                    const targetName = b.username?.toLowerCase();
+                    return (
+                      (targetUser && (targetUser === myUserId || targetUser === myUsername)) ||
+                      (targetName && (targetName === myUsername || targetName === myUserId)) ||
+                      (b.device_id && b.device_id === myDeviceId) ||
+                      (b.ip_address && b.ip_address === myIp)
+                    );
+                  });
+
+                  if (matchedBan) {
+                    try { get().cancelSearch(); } catch (e) {}
+                    try { roomManager.leaveRoom(); } catch (e) {}
+                    set({
+                      viewState: 'ceased',
+                      banReason: matchedBan.reason || 'Account or IP address restricted by CapiTalk Administrator.',
+                    });
+                    if (typeof window !== 'undefined') {
+                      localStorage.setItem('capitalk_is_banned', 'true');
+                    }
+                  } else if (store.viewState === 'ceased') {
+                    get().checkBanStatus();
+                  }
+                });
+                firestoreUnsubs.push(unsubBans);
               } catch (e) {}
             }
 
@@ -2767,762 +2831,87 @@ export const useChatStore = create<ChatStoreState>()(
               };
             }
 
-            // Supabase Realtime Global Announcement Channel (for Vercel & cross-device real-time sync)
-            if (supabase && isSupabaseConfigured) {
-              try {
-                const annChannel = supabase.channel('capitalk_global_announcements_v1', {
-                  config: {
-                    broadcast: { self: true },
-                  },
-                });
-                activeSupabaseAnnChannel = annChannel;
+            // Client-Side Realtime Loudspeaker Airtime Ticker (every 1s)
+            if (typeof window !== 'undefined') {
+              if ((window as any).__loudspeakerTicker) {
+                clearInterval((window as any).__loudspeakerTicker);
+              }
+              (window as any).__loudspeakerTicker = setInterval(() => {
+                const store = get();
+                const now = Date.now();
+                const currentActive = store.activeLoudspeaker;
 
-                annChannel
-                  .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'loudspeaker_bookings' },
-                    (payload: any) => {
-                      const newRow = payload?.new;
-                      if (!newRow || newRow.id === 'ls_sample_1') return;
-
-                      const formattedBooking: LoudspeakerBooking = {
-                        id: newRow.id,
-                        user_id: newRow.user_id || 'anon',
-                        author_alias: newRow.author_alias || 'Anonymous Student',
-                        department: newRow.department || 'College of Arts and Sciences',
-                        message: newRow.message,
-                        theme_color: newRow.theme_color || '#701a31',
-                        song_title: newRow.song_title || undefined,
-                        song_artist: newRow.song_artist || undefined,
-                        scheduled_at: newRow.scheduled_at,
-                        slot_label: newRow.slot_label || 'Broadcast Slot',
-                        duration_seconds: newRow.duration_seconds || 30,
-                        status: newRow.status || 'scheduled',
-                        reaction_counts: newRow.reaction_counts || { fire: 0, heart: 0, clap: 0, horn: 0 },
-                        created_at: newRow.created_at || new Date().toISOString(),
-                      };
-
-                      const currentBookings = (get().loudspeakerBookings || []).filter((b) => b.id !== 'ls_sample_1');
-                      const existingIndex = currentBookings.findIndex((b) => b.id === formattedBooking.id);
-                      let updatedBookings: LoudspeakerBooking[];
-                      if (existingIndex >= 0) {
-                        updatedBookings = currentBookings.map((b) => b.id === formattedBooking.id ? formattedBooking : b);
-                      } else {
-                        updatedBookings = [...currentBookings, formattedBooking];
-                      }
-
-                      const now = Date.now();
-                      const schedTime = new Date(formattedBooking.scheduled_at).getTime();
-                      const durMs = (formattedBooking.duration_seconds || 30) * 1000;
-                      const isLiveNow = (formattedBooking.status === 'live' || (schedTime <= now && (schedTime + durMs) > now)) && formattedBooking.status !== 'cancelled';
-
-                      set({
-                        loudspeakerBookings: updatedBookings,
-                        activeLoudspeaker: isLiveNow ? { ...formattedBooking, status: 'live' } : get().activeLoudspeaker,
-                      });
-
-                      if (isLiveNow && (!get().activeLoudspeaker || get().activeLoudspeaker?.id !== formattedBooking.id)) {
-                        try { playLoudspeakerChime(); } catch (e) {}
-                      }
-
-                      try {
-                        localStorage.setItem('capitalk_shared_loudspeaker_v1', JSON.stringify(updatedBookings));
-                      } catch (e) {}
-                    }
-                  )
-                  .on(
-                    'postgres_changes',
-                    { event: 'INSERT', schema: 'public', table: 'notifications' },
-                    (payload: any) => {
-                      const newRow = payload?.new;
-                      if (!newRow) return;
-
-                      const store = get();
-                      const myUser = store.currentUser;
-                      const myId = (myUser?.id || (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') : '') || '').trim().toLowerCase();
-                      const myName = (myUser?.username || (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') : '') || '').trim().toLowerCase().replace(/^@/, '');
-                      const targetId = (newRow.target_user_id || '').trim().toLowerCase();
-
-                      const isForMe =
-                        (myId && targetId && (targetId === myId || targetId.includes(myId))) ||
-                        (myName && targetId && (targetId === myName || targetId === `@${myName}` || targetId.includes(myName)));
-
-                      if (!isForMe) return;
-
-                      if (newRow.type === 'friend_request') {
-                        const senderProfile: UserProfile = {
-                          id: newRow.post_id?.replace('fr_', '') || newRow.id,
-                          username: newRow.actor_username || newRow.actor_alias?.replace(/^@/, '') || 'Anonymous Student',
-                          department: newRow.actor_department || 'General',
-                          avatar_url: newRow.actor_avatar,
-                          status: 'online',
-                        };
-                        onFriendRequestIncoming(senderProfile, myId, myName);
-                      } else if (newRow.type === 'friend_accept') {
-                        const resolvedSenderId = newRow.post_id?.replace(/^fa_/, '').replace(/^accepted_/, '').replace(/^notif_fa_/, '') || newRow.actor_username || newRow.id;
-                        const senderProfile: UserProfile = {
-                          id: resolvedSenderId,
-                          username: newRow.actor_username || newRow.actor_alias?.replace(/^@/, '') || 'Anonymous Student',
-                          department: newRow.actor_department || 'General',
-                          avatar_url: newRow.actor_avatar,
-                          status: 'online',
-                        };
-                        onFriendRequestAccepted(senderProfile, myId, myName);
-                      } else if (newRow.type === 'friend_remove') {
-                        onTwoWayConnectionRemoved(newRow.post_id?.replace('unfriend_', '') || newRow.id, myId);
-                      }
-
-                      const incomingNotif: WallNotification = {
-                        id: newRow.id,
-                        post_id: newRow.post_id || 'post_' + Date.now(),
-                        type: newRow.type as any,
-                        actor_alias: newRow.actor_alias || `@${newRow.actor_username || 'Student'}`,
-                        actor_username: newRow.actor_username,
-                        actor_avatar: newRow.actor_avatar,
-                        actor_department: newRow.actor_department,
-                        message_snippet: newRow.message_snippet,
-                        comment_text: newRow.comment_text,
-                        admin_remark: newRow.admin_remark,
-                        created_at: newRow.created_at || new Date().toISOString(),
-                        read: false,
-                      };
-
-                      store.addWallNotification(incomingNotif);
-                    }
-                  )
-                  .on('broadcast', { event: 'announcement' }, (payload: any) => {
-                    const announcement = payload?.payload;
-                    if (announcement) {
-                      set((state) => {
-                        let updatedMessages = state.messages;
-                        if (state.activeRoom) {
-                          const annMsgId = 'msg_ann_' + announcement.id;
-                          if (!updatedMessages.some((m) => m.id === annMsgId)) {
-                            const annMsg: ChatMessage = {
-                              id: annMsgId,
-                              room_id: state.activeRoom.id,
-                              sender_id: 'system_announcement',
-                              sender_username: '📢 Campus Announcement',
-                              message: announcement.message,
-                              created_at: new Date().toISOString(),
-                            };
-                            updatedMessages = [...updatedMessages, annMsg];
-                            try {
-                              roomManager.injectSystemMessage(annMsg);
-                            } catch (e) {}
-                          }
-                        }
-                        return {
-                          systemAnnouncement: announcement,
-                          messages: updatedMessages,
-                          actionToast: announcement ? { type: 'announcement', message: announcement.message } : null,
-                        };
-                      });
-                      if (typeof window !== 'undefined') {
-                        localStorage.setItem('capitalk_shared_announcement_v5', JSON.stringify(announcement));
-                      }
-                    }
-                  })
-                  .on('broadcast', { event: 'loudspeaker_live_start' }, ({ payload }: any) => {
-                    const booking = payload;
-                    if (booking) {
-                      try { playLoudspeakerChime(); } catch (e) {}
-                      set({ activeLoudspeaker: booking });
-                    }
-                  })
-                  .on('broadcast', { event: 'loudspeaker_live_end' }, () => {
+                if (currentActive) {
+                  const startTime = new Date(currentActive.scheduled_at).getTime();
+                  const durMs = (currentActive.duration_seconds || 30) * 1000;
+                  if (now >= startTime + durMs) {
                     set({ activeLoudspeaker: null });
-                  })
-                  .on('broadcast', { event: 'loudspeaker_reaction' }, ({ payload }: any) => {
-                    const validEmoji = payload?.emoji as 'fire' | 'heart' | 'clap' | 'horn';
-                    if (validEmoji && ['fire', 'heart', 'clap', 'horn'].includes(validEmoji)) {
-                      const burst = {
-                        id: 'burst_' + Math.random().toString(36).substring(2, 9),
-                        emoji: validEmoji,
-                        timestamp: Date.now(),
-                      };
-                      const current = get().loudspeakerReactionBursts || [];
-                      const active = get().activeLoudspeaker;
-                      const updatedActive = active ? {
-                        ...active,
-                        reaction_counts: {
-                          ...active.reaction_counts,
-                          [validEmoji]: ((active.reaction_counts as any)[validEmoji] || 0) + 1,
-                        },
-                      } : null;
-                      set({
-                        activeLoudspeaker: updatedActive || active,
-                        loudspeakerReactionBursts: [...current.slice(-20), burst],
-                      });
-                    }
-                  })
-                  .on('broadcast', { event: 'loudspeaker_book' }, ({ payload }: any) => {
-                    if (payload) {
-                      const current = (get().loudspeakerBookings || []).filter((b) => b.id !== 'ls_sample_1');
-                      if (!current.some((b) => b.id === payload.id)) {
-                        const updated = [...current, payload];
-                        set({ loudspeakerBookings: updated });
-                        try { localStorage.setItem('capitalk_shared_loudspeaker_v1', JSON.stringify(updated)); } catch (e) {}
-                      }
-                    }
-                  })
-                  .on('broadcast', { event: 'loudspeaker_cancel' }, ({ payload }: any) => {
-                    if (payload?.bookingId) {
-                      const current = (get().loudspeakerBookings || []).filter((b) => b.id !== 'ls_sample_1');
-                      const updated = current.map((b) => b.id === payload.bookingId ? { ...b, status: 'cancelled' as const } : b);
-                      set({ loudspeakerBookings: updated });
-                      try { localStorage.setItem('capitalk_shared_loudspeaker_v1', JSON.stringify(updated)); } catch (e) {}
-                    }
-                  })
-                  .on('broadcast', { event: 'friend_request_incoming' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { sender, targetUserId, targetUsername } = payload;
-                      onFriendRequestIncoming(sender, targetUserId, targetUsername);
-                    }
-                  })
-                  .on('broadcast', { event: 'connection_added_two_way' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { sender, targetUserId, targetUsername } = payload;
-                      onFriendRequestIncoming(sender, targetUserId, targetUsername);
-                    }
-                  })
-                  .on('broadcast', { event: 'friend_request_accepted' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { sender, targetUserId, targetUsername } = payload;
-                      onFriendRequestAccepted(sender, targetUserId, targetUsername);
-                    }
-                  })
-                  .on('broadcast', { event: 'connection_accepted_two_way' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { sender, targetUserId, targetUsername } = payload;
-                      onFriendRequestAccepted(sender, targetUserId, targetUsername);
-                    }
-                  })
-                  .on('broadcast', { event: 'friend_request_declined' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { senderUsername, targetUserId, targetUsername } = payload;
-                      onFriendRequestDeclined(senderUsername, targetUserId, targetUsername);
-                    }
-                  })
-                  .on('broadcast', { event: 'connection_declined_two_way' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { senderUsername, targetUserId, targetUsername } = payload;
-                      onFriendRequestDeclined(senderUsername, targetUserId, targetUsername);
-                    }
-                  })
-                  .on('broadcast', { event: 'friend_request_cancelled' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { senderId, targetUserId } = payload;
-                      onFriendRequestCancelled(senderId, targetUserId);
-                    }
-                  })
-                  .on('broadcast', { event: 'connection_cancelled_two_way' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { senderId, targetUserId } = payload;
-                      onFriendRequestCancelled(senderId, targetUserId);
-                    }
-                  })
-                  .on('broadcast', { event: 'connection_removed_two_way' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { senderId, targetUserId } = payload;
-                      onTwoWayConnectionRemoved(senderId, targetUserId);
-                    }
-                  })
-                  .on('broadcast', { event: 'connection_cancelled_two_way' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { senderId, targetUserId } = payload;
-                      const store = get();
-                      const myUserId = store.currentUser?.id;
-                      if (myUserId && targetUserId === myUserId) {
-                        const updatedPending = (store.pendingIncomingRequests || []).filter((r) => r.sender_id !== senderId);
-                        set({ pendingIncomingRequests: updatedPending });
-                        try { localStorage.setItem('capitalk_pending_incoming_v1', JSON.stringify(updatedPending)); } catch (e) {}
-                      }
-                    }
-                  })
-                  .on('broadcast', { event: 'connection_removed_two_way' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { senderId, senderUsername, senderAvatar, senderDept, targetUserId } = payload;
-                      const store = get();
-                      const myUserId = store.currentUser?.id;
-                      if (myUserId && targetUserId === myUserId) {
-                        const currentKept = store.keptConnection;
-                        const partnerName = senderUsername || (currentKept?.user_id === senderId ? currentKept?.username : '') || 'Your friend';
-                        const partnerPic = senderAvatar || (currentKept?.user_id === senderId ? currentKept?.avatar_url : '') || getAvatarForPseudonym(partnerName);
-
-                        if (currentKept?.user_id === senderId) {
-                          set({ keptConnection: null, hasNewConnectionNotif: false });
-                          try { localStorage.removeItem('capitalk_has_new_conn_notif'); } catch (e) {}
-                        }
-
-                        store.addWallNotification({
-                          post_id: 'unfriend_' + Date.now(),
-                          type: 'friend_remove',
-                          actor_alias: `@${partnerName}`,
-                          actor_username: partnerName,
-                          actor_avatar: partnerPic,
-                          actor_department: senderDept || currentKept?.department,
-                          message_snippet: `@${partnerName} removed you from their friends list.`,
-                        });
-
-                        store.setActionToast({
-                          type: 'info',
-                          message: `💔 @${partnerName} unfriended you. Your 1 connection slot is now free.`,
-                        });
-                      }
-                    }
-                  })
-                  .on('broadcast', { event: 'global_dm_message' }, ({ payload }: any) => {
-                    if (payload) {
-                      const { message, recipientId, senderName } = payload;
-                      const store = get();
-                      const myUserId = store.currentUser?.id;
-                      if (myUserId && (recipientId === myUserId || message?.senderId === myUserId)) {
-                        const pairKey = [message.senderId, recipientId].sort().join('__');
-                        appendDirectMessageLocally(pairKey, message, myUserId);
-
-                        if (recipientId === myUserId) {
-                          set({ hasNewConnectionNotif: true });
-                          try { localStorage.setItem('capitalk_has_new_conn_notif', 'true'); } catch (e) {}
-
-                          try {
-                            const audio = new Audio('/audio/sent_msg.webm');
-                            audio.volume = 0.5;
-                            audio.play().catch(() => {});
-                          } catch (e) {}
-
-                          if (store.viewState !== 'kept_connections') {
-                            store.addWallNotification({
-                              post_id: 'dm_' + Date.now(),
-                              type: 'dm',
-                              actor_alias: `@${senderName}`,
-                              actor_username: senderName,
-                              actor_avatar: getAvatarForPseudonym(senderName),
-                              message_snippet: message.text || 'Sent you a direct message',
-                            });
-                            store.setActionToast({
-                              type: 'info',
-                              message: `💬 Message from @${senderName}: "${message.text ? (message.text.length > 25 ? message.text.slice(0, 25) + '...' : message.text) : 'Sent a message'}"`,
-                            });
-                          }
-                        }
-                      }
-                    }
-                  })
-                  .on('broadcast', { event: 'user_presence_heartbeat' }, ({ payload }: any) => {
-                    if (payload?.userId || payload?.username) {
-                      onPartnerPresenceHeartbeat(payload.userId, payload.username, payload.timestamp);
-                    }
-                  })
-                  .on('broadcast', { event: 'user_presence_query' }, ({ payload }: any) => {
-                    const store = get();
-                    const myUser = store.currentUser;
-                    const myIdClean = (myUser?.id || '').trim().toLowerCase();
-                    const myNameClean = (myUser?.username || '').trim().toLowerCase().replace(/^@/, '');
-                    const targetIdClean = (payload?.targetUserId || '').trim().toLowerCase();
-                    const targetNameClean = (payload?.targetUsername || '').trim().toLowerCase().replace(/^@/, '');
-
-                    const isForMe =
-                      (targetIdClean && myIdClean && targetIdClean === myIdClean) ||
-                      (targetNameClean && myNameClean && targetNameClean === myNameClean) ||
-                      (targetIdClean && myNameClean && targetIdClean === myNameClean) ||
-                      (targetNameClean && myIdClean && targetNameClean === myIdClean);
-
-                    if (isForMe) {
-                      store.sendGlobalPresenceHeartbeat();
-                    }
-                  })
-                  .on('broadcast', { event: 'user_presence_leave' }, ({ payload }: any) => {
-                    const store = get();
-                    if (store.keptConnection?.user_id === payload?.userId) {
-                      if (partnerPresenceWatchdog) clearTimeout(partnerPresenceWatchdog);
-                      set({ isKeptPartnerOnline: false, keptPartnerLastSeen: Date.now() });
-                    }
-                  })
-                  .subscribe((status) => {
-                    if (status === 'SUBSCRIBED') {
-                      activeSupabaseAnnChannel = annChannel;
-                    }
-                  });
-
-                // ── Client-Side Realtime Loudspeaker Airtime Ticker (every 1s) ───────────────
-                if (typeof window !== 'undefined') {
-                  if ((window as any).__loudspeakerTicker) {
-                    clearInterval((window as any).__loudspeakerTicker);
+                    try {
+                      roomManager.sendLoudspeakerEvent('end', {});
+                    } catch (e) {}
                   }
-                  (window as any).__loudspeakerTicker = setInterval(() => {
-                    const store = get();
-                    const now = Date.now();
-                    const currentActive = store.activeLoudspeaker;
-
-                    // 1. Dismiss broadcast when 30-second duration expires
-                    if (currentActive) {
-                      const startTime = new Date(currentActive.scheduled_at).getTime();
-                      const durMs = (currentActive.duration_seconds || 30) * 1000;
-                      if (now >= startTime + durMs) {
-                        set({ activeLoudspeaker: null });
-                        try {
-                          roomManager.sendLoudspeakerEvent('end', {});
-                        } catch (e) {}
-                      }
-                    }
-
-                    // 2. Automatically trigger live broadcast if any booking is due right now
-                    if (!currentActive) {
-                      const due = (store.loudspeakerBookings || []).find((b) => {
-                        if (b.status === 'cancelled' || b.status === 'completed' || b.id === 'ls_sample_1') return false;
-                        const schedTime = new Date(b.scheduled_at).getTime();
-                        const durMs = (b.duration_seconds || 30) * 1000;
-                        return (schedTime - 1000) <= now && (schedTime + durMs) > now;
-                      });
-
-                      if (due) {
-                        try { playLoudspeakerChime(); } catch (e) {}
-                        const liveBooking: LoudspeakerBooking = { ...due, status: 'live' };
-                        set({ activeLoudspeaker: liveBooking });
-
-                        // Broadcast across active room, other open tabs, and Supabase channel!
-                        try {
-                          roomManager.sendLoudspeakerEvent('start', { booking: liveBooking });
-                        } catch (e) {}
-                        if (broadcastChannel) {
-                          try {
-                            broadcastChannel.postMessage({
-                              type: 'LOUDSPEAKER_LIVE_START',
-                              booking: liveBooking,
-                            });
-                          } catch (e) {}
-                        }
-                        broadcastGlobalRealtime('loudspeaker_live_start', liveBooking);
-                      }
-                    }
-                  }, 1000);
                 }
 
-                const wallChannel = supabase.channel('capitalk_global_wall_events');
-                wallChannel
-                  .on('broadcast', { event: 'FREEDOM_WALL_LIKE' }, (payload: any) => {
-                    const { postId, actorAlias, actorDept, messageSnippet, likerId, actorUsername, actorAvatar, targetAuthorId, targetAuthorAlias } = payload?.payload || {};
-                    const store = get();
-                    const { myPostIds, myPseudonyms, currentUser, freedomPosts } = store;
-                    const currentUserId = currentUser ? currentUser.id : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') || getOrCreatePersistentUUID() : '');
-                    const currentUsername = currentUser ? currentUser.username : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') || '' : '');
-                    const targetPost = freedomPosts.find((p) => p.id === postId);
+                if (!currentActive) {
+                  const due = (store.loudspeakerBookings || []).find((b) => {
+                    if (b.status === 'cancelled' || b.status === 'completed' || b.id === 'ls_sample_1') return false;
+                    const schedTime = new Date(b.scheduled_at).getTime();
+                    const durMs = (b.duration_seconds || 30) * 1000;
+                    return (schedTime - 1000) <= now && (schedTime + durMs) > now;
+                  });
 
-                    const allMyAliases = Array.from(new Set([
-                      ...(myPseudonyms || []),
-                      ...(currentUsername ? [currentUsername] : []),
-                    ])).map((p) => p.replace(/^@/, '').trim().toLowerCase()).filter(Boolean);
+                  if (due) {
+                    try { playLoudspeakerChime(); } catch (e) {}
+                    const liveBooking: LoudspeakerBooking = { ...due, status: 'live' };
+                    set({ activeLoudspeaker: liveBooking });
 
-                    const matchesPseudonym = (alias?: string) => {
-                      if (!alias) return false;
-                      const clean = alias.replace(/^@/, '').trim().toLowerCase();
-                      return allMyAliases.includes(clean);
-                    };
-
-                    const isMyNote =
-                      (myPostIds || []).includes(postId) ||
-                      (currentUserId && targetAuthorId && targetAuthorId === currentUserId) ||
-                      (currentUserId && targetPost?.author_id && targetPost.author_id === currentUserId) ||
-                      matchesPseudonym(targetAuthorAlias) ||
-                      matchesPseudonym(targetPost?.author_alias);
-
-                    if (isMyNote && likerId !== currentUserId) {
-                      if (!myPostIds.includes(postId)) {
-                        const updatedIds = [postId, ...myPostIds];
-                        set({ myPostIds: updatedIds });
-                        try { localStorage.setItem('capitalk_my_post_ids_v1', JSON.stringify(updatedIds)); } catch (e) {}
-                      }
-                      const resolvedUsername = actorUsername || (actorAlias?.startsWith('@') ? actorAlias.slice(1) : actorAlias);
-                      const resolvedAlias = resolvedUsername ? (resolvedUsername.startsWith('@') ? resolvedUsername : `@${resolvedUsername}`) : actorAlias;
-                      get().addWallNotification({
-                        post_id: postId,
-                        type: 'like',
-                        actor_alias: resolvedAlias,
-                        actor_username: resolvedUsername,
-                        actor_avatar: actorAvatar || getAvatarForPseudonym(resolvedUsername),
-                        actor_department: actorDept,
-                        message_snippet: messageSnippet || targetPost?.message?.slice(0, 60) || 'Someone reacted to your note',
-                      });
-                    }
-                  })
-                  .on('broadcast', { event: 'FREEDOM_WALL_COMMENT' }, (payload: any) => {
-                    const { postId, actorAlias, actorDept, messageSnippet, commentText, commenterId, actorUsername, actorAvatar, targetAuthorId, targetAuthorAlias } = payload?.payload || {};
-                    const store = get();
-                    const { myPostIds, myPseudonyms, currentUser, freedomPosts } = store;
-                    const currentUserId = currentUser ? currentUser.id : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') || getOrCreatePersistentUUID() : '');
-                    const currentUsername = currentUser ? currentUser.username : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') || '' : '');
-                    const targetPost = freedomPosts.find((p) => p.id === postId);
-
-                    const allMyAliases = Array.from(new Set([
-                      ...(myPseudonyms || []),
-                      ...(currentUsername ? [currentUsername] : []),
-                    ])).map((p) => p.replace(/^@/, '').trim().toLowerCase()).filter(Boolean);
-
-                    const matchesPseudonym = (alias?: string) => {
-                      if (!alias) return false;
-                      const clean = alias.replace(/^@/, '').trim().toLowerCase();
-                      return allMyAliases.includes(clean);
-                    };
-
-                    const isMyNote =
-                      (myPostIds || []).includes(postId) ||
-                      (currentUserId && targetAuthorId && targetAuthorId === currentUserId) ||
-                      (currentUserId && targetPost?.author_id && targetPost.author_id === currentUserId) ||
-                      matchesPseudonym(targetAuthorAlias) ||
-                      matchesPseudonym(targetPost?.author_alias);
-
-                    if (isMyNote && commenterId !== currentUserId) {
-                      if (!myPostIds.includes(postId)) {
-                        const updatedIds = [postId, ...myPostIds];
-                        set({ myPostIds: updatedIds });
-                        try { localStorage.setItem('capitalk_my_post_ids_v1', JSON.stringify(updatedIds)); } catch (e) {}
-                      }
-                      const resolvedUsername = actorUsername || (actorAlias?.startsWith('@') ? actorAlias.slice(1) : actorAlias);
-                      const resolvedAlias = resolvedUsername ? (resolvedUsername.startsWith('@') ? resolvedUsername : `@${resolvedUsername}`) : actorAlias;
-                      get().addWallNotification({
-                        post_id: postId,
-                        type: 'comment',
-                        actor_alias: resolvedAlias,
-                        actor_username: resolvedUsername,
-                        actor_avatar: actorAvatar || getAvatarForPseudonym(resolvedUsername),
-                        actor_department: actorDept,
-                        message_snippet: messageSnippet || targetPost?.message?.slice(0, 60) || 'Someone commented on your note',
-                        comment_text: commentText,
-                      });
-                    }
-                  })
-                  .on('broadcast', { event: 'FREEDOM_WALL_ADMIN_REMARK' }, (payload: any) => {
-                    const { postId, messageSnippet, adminRemark, reportedUsername, reporterUsername } = payload?.payload || {};
-                    const { myPostIds, currentUser } = get();
-                    const myUsername = currentUser ? currentUser.username : '';
-                    if (myPostIds.includes(postId) || myUsername === reportedUsername || myUsername === reporterUsername) {
-                      get().addWallNotification({
-                        post_id: postId,
-                        type: 'admin_remark',
-                        actor_alias: '👑 CapiTalk Admin',
-                        message_snippet: messageSnippet,
-                        admin_remark: adminRemark,
-                      });
-                    }
-                  })
-                  .subscribe();
-
-                const user = get().currentUser;
-                const currentUserId = user ? user.id : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') || 'anon' : 'anon');
-                const userNotifChannel = supabase.channel(`user:${currentUserId}:notifications`);
-                userNotifChannel
-                  .on('broadcast', { event: 'new_notification' }, (payload: any) => {
-                    const notif = payload?.payload;
-                    if (notif) {
-                      const resolvedUsername = notif.actor_username || (notif.actor_alias?.startsWith('@') ? notif.actor_alias.slice(1) : notif.actor_alias);
-                      const resolvedAlias = resolvedUsername ? (resolvedUsername.startsWith('@') ? resolvedUsername : `@${resolvedUsername}`) : notif.actor_alias;
-                      get().addWallNotification({
-                        post_id: notif.post_id,
-                        type: notif.type,
-                        actor_alias: resolvedAlias,
-                        actor_username: resolvedUsername,
-                        actor_avatar: notif.actor_avatar || getAvatarForPseudonym(resolvedUsername),
-                        actor_department: notif.actor_department,
-                        message_snippet: notif.message_snippet,
-                        comment_text: notif.comment_text,
-                        admin_remark: notif.admin_remark,
-                      });
-                    }
-                  })
-                  .subscribe();
-              } catch (e) {}
-            }
-
-            // ─── Realtime Subscriptions (replaces polling loop) ────────────────
-            // Row mapper: converts a raw DB row into a FreedomPost, merging local
-            // optimistic state (liked_by_users) so UI stays consistent.
-            if (supabase && isSupabaseConfigured) {
-              try {
-                // ── 1. Initial one-time load of freedom_posts ──────────────────
-                supabase
-                  .from('freedom_posts')
-                  .select('*')
-                  .order('created_at', { ascending: false })
-                  .then(({ data, error }) => {
-                    if (data && data.length > 0 && !error) {
-                      const store = get();
-                      const localMap = new Map(store.freedomPosts.map((p) => [p.id, p]));
-                      const dbIds = new Set(data.map((r: any) => r.id));
-                      const localOnlyPosts = store.freedomPosts.filter((p) => !dbIds.has(p.id) && p.status === 'pending');
-                      const loadedFromDb = data.map((row: any) => mapDbRowToPost(row, localMap.get(row.id)));
-                      const finalPosts = [...localOnlyPosts, ...loadedFromDb].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-                      
-                      const currentUserId = store.currentUser ? store.currentUser.id : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') || getOrCreatePersistentUUID() : '');
-                      const currentUsername = store.currentUser ? store.currentUser.username : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') || '' : '');
-                      const existingMyPostIds = store.myPostIds || [];
-                      const existingMyPseudonyms = store.myPseudonyms || [];
-
-                      // 1-to-Many Discovery: extract all pseudonyms authored by this persistent visitor UUID
-                      const discoveredPseudonyms: string[] = [];
-                      if (currentUsername) discoveredPseudonyms.push(currentUsername.replace(/^@/, '').trim());
-
-                      finalPosts.forEach((p) => {
-                        if (p.author_id && currentUserId && p.author_id === currentUserId) {
-                          const clean = p.author_alias?.replace(/^@/, '').trim();
-                          if (clean && clean.toLowerCase() !== 'anon' && clean.toLowerCase() !== 'anon student') {
-                            discoveredPseudonyms.push(clean);
-                          }
-                        }
-                      });
-
-                      const mergedPseudonyms = Array.from(new Set([...existingMyPseudonyms, ...discoveredPseudonyms])).filter(Boolean);
-                      const allCleanAliases = mergedPseudonyms.map((p) => p.toLowerCase());
-
-                      // Link all notes matching any pseudonym in this UUID's 1-to-many pool
-                      const myIdsFromAll = finalPosts.filter((p) => {
-                        if (existingMyPostIds.includes(p.id)) return true;
-                        if (p.author_id && currentUserId && p.author_id === currentUserId) return true;
-                        const cleanAlias = p.author_alias?.replace(/^@/, '').trim().toLowerCase();
-                        if (cleanAlias && allCleanAliases.includes(cleanAlias)) return true;
-                        return false;
-                      }).map((p) => p.id);
-
-                      const mergedMyPostIds = Array.from(new Set([...existingMyPostIds, ...myIdsFromAll]));
-
-                      set({ freedomPosts: finalPosts, myPostIds: mergedMyPostIds, myPseudonyms: mergedPseudonyms });
+                    try {
+                      roomManager.sendLoudspeakerEvent('start', { booking: liveBooking });
+                    } catch (e) {}
+                    if (broadcastChannel) {
                       try {
-                        localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(finalPosts));
-                        localStorage.setItem('capitalk_my_post_ids_v1', JSON.stringify(mergedMyPostIds));
-                        localStorage.setItem('capitalk_my_pseudonyms_v1', JSON.stringify(mergedPseudonyms));
+                        broadcastChannel.postMessage({
+                          type: 'LOUDSPEAKER_LIVE_START',
+                          booking: liveBooking,
+                        });
                       } catch (e) {}
                     }
-                  }, () => {});
+                  }
+                }
+              }, 1000);
+            }
 
-                // ── 2. Realtime subscription: freedom_posts INSERT/UPDATE/DELETE ─
-                supabase
-                  .channel('public:freedom_posts:changes')
-                  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'freedom_posts' }, (payload: any) => {
-                    const newRow = payload.new;
-                    if (!newRow) return;
-                    set((state) => {
-                      // Skip if we already have it (optimistic insert from addFreedomPost)
-                      if (state.freedomPosts.some((p) => p.id === newRow.id)) return state;
-                      const newPost = mapDbRowToPost(newRow);
-                      const updated = [newPost, ...state.freedomPosts].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-                      try { localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(updated)); } catch (e) {}
-                      return { freedomPosts: updated };
-                    });
-                  })
-                  .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'freedom_posts' }, (payload: any) => {
-                    const updatedRow = payload.new;
-                    if (!updatedRow) return;
-                    set((state) => {
-                      const localPost = state.freedomPosts.find((p) => p.id === updatedRow.id);
-                      const merged = mapDbRowToPost(updatedRow, localPost);
-                      const updated = state.freedomPosts.map((p) => p.id === updatedRow.id ? merged : p);
-                      try { localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(updated)); } catch (e) {}
-                      if (broadcastChannel) {
-                        try { broadcastChannel.postMessage({ type: 'FREEDOM_WALL_UPDATE', posts: updated }); } catch (e) {}
-                      }
-                      return { freedomPosts: updated };
-                    });
-                  })
-                  .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'freedom_posts' }, (payload: any) => {
-                    const deletedId = payload.old?.id;
-                    if (!deletedId) return;
-                    set((state) => {
-                      const updated = state.freedomPosts.filter((p) => p.id !== deletedId);
-                      try { localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(updated)); } catch (e) {}
-                      return { freedomPosts: updated };
-                    });
-                  })
-                  .subscribe();
+            // Live Firestore Notifications Listener (replaces 15s polling & Supabase Realtime)
+            if (db && isFirebaseConfigured) {
+              try {
+                const user = get().currentUser;
+                const currentUserId = (user ? user.id : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') : '') || '').trim();
+                const currentUsername = (user ? user.username : (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_pseudonym') : '') || '').trim().replace(/^@/, '');
+                const lookupKey = (currentUserId || currentUsername).toLowerCase();
 
-                // ── 3. Initial one-time load of reports ────────────────────────
-                supabase
-                  .from('reports')
-                  .select('*')
-                  .order('created_at', { ascending: false })
-                  .then(({ data }) => {
-                    if (data && data.length > 0) {
-                      const dbReports: UserReport[] = data.map((r: any) => ({
-                        id: r.id,
-                        reporter_id: r.reporter_id || 'anon',
-                        reporter_username: r.reporter_username || 'Student',
-                        reported_user_id: r.reported_user_id,
-                        reported_username: r.reported_username || 'User',
-                        reason: r.reason,
-                        description: r.description,
-                        status: r.status || 'pending',
-                        created_at: r.created_at,
-                      }));
-                      set({ reports: dbReports });
-                      try { localStorage.setItem('capitalk_shared_reports_v5', JSON.stringify(dbReports)); } catch (e) {}
-                    }
-                  }, () => {});
+                if (firestoreNotifUnsub) {
+                  try { firestoreNotifUnsub(); } catch (e) {}
+                  firestoreNotifUnsub = null;
+                }
 
-                // ── 4. Realtime subscription: reports INSERT/UPDATE ────────────
-                supabase
-                  .channel('public:reports:changes')
-                  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reports' }, (payload: any) => {
-                    const newRow = payload.new;
-                    if (!newRow) return;
-                    set((state) => {
-                      if (state.reports.some((r) => r.id === newRow.id)) return state;
-                      const newReport: UserReport = {
-                        id: newRow.id,
-                        reporter_id: newRow.reporter_id || 'anon',
-                        reporter_username: newRow.reporter_username || 'Student',
-                        reported_user_id: newRow.reported_user_id,
-                        reported_username: newRow.reported_username || 'User',
-                        reason: newRow.reason,
-                        description: newRow.description,
-                        status: newRow.status || 'pending',
-                        created_at: newRow.created_at,
-                      };
-                      const updated = [newReport, ...state.reports];
-                      try { localStorage.setItem('capitalk_shared_reports_v5', JSON.stringify(updated)); } catch (e) {}
-                      return { reports: updated };
-                    });
-                  })
-                  .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'reports' }, (payload: any) => {
-                    const updatedRow = payload.new;
-                    if (!updatedRow) return;
-                    set((state) => {
-                      const updated = state.reports.map((r) =>
-                        r.id === updatedRow.id
-                          ? { ...r, status: updatedRow.status || r.status, admin_remark: updatedRow.admin_remark }
-                          : r
-                      );
-                      try { localStorage.setItem('capitalk_shared_reports_v5', JSON.stringify(updated)); } catch (e) {}
-                      return { reports: updated };
-                    });
-                  })
-                  .subscribe();
+                if (lookupKey) {
+                  const notifQ = query(
+                    collection(db, COLLECTIONS.NOTIFICATIONS),
+                    where('target_keys', 'array-contains', lookupKey),
+                    orderBy('created_at', 'desc'),
+                    limit(30)
+                  );
+                  firestoreNotifUnsub = onSnapshot(notifQ, () => {
+                    get().fetchNotifications();
+                  });
+                }
 
-                // ── 5. Initial one-time load of feedback (admin-only, no realtime needed) ─
-                supabase
-                  .from('feedback')
-                  .select('*')
-                  .order('created_at', { ascending: false })
-                  .then(({ data }) => {
-                    if (data && data.length > 0) {
-                      const dbFeedback: UserFeedback[] = data.map((f: any) => ({
-                        id: f.id,
-                        user_id: f.user_id,
-                        username: f.username,
-                        category: f.category,
-                        rating: f.rating,
-                        message: f.message,
-                        created_at: f.created_at,
-                      }));
-                      set({ feedbackList: dbFeedback });
-                      try { localStorage.setItem('capitalk_feedback_v1', JSON.stringify(dbFeedback)); } catch (e) {}
-                    }
-                  }, () => {});
-
-                // ── 6. Initial fetch of notifications & pending friend requests ──
-                get().fetchNotificationsFromSupabase();
-
+                // Hydrate Admin Dashboard data ONLY when verified admin token is present
+                if (getAdminToken()) {
+                  get().fetchAdminDashboardData();
+                }
               } catch (e) {}
             } else {
-              // No Supabase: fall back to localStorage
               try {
                 const rawFreedom = localStorage.getItem('capitalk_freedom_wall_v1');
                 if (rawFreedom) set({ freedomPosts: JSON.parse(rawFreedom) });
@@ -3532,46 +2921,6 @@ export const useChatStore = create<ChatStoreState>()(
                 if (rawBans) set({ bannedUserIds: JSON.parse(rawBans) });
               } catch (e) {}
             }
-
-            // ── 7. Periodic fallback (catches any missed Realtime events & syncs notifications) ─
-            if (globalPollInterval) clearInterval(globalPollInterval);
-            globalPollInterval = setInterval(() => {
-              if (!supabase || !isSupabaseConfigured) return;
-              try {
-                // Sync notifications & incoming friend requests every poll cycle
-                get().fetchNotificationsFromSupabase();
-
-                supabase
-                  .from('freedom_posts')
-                  .select('id,color,status,likes_count,liked_by_users,liked_by_profiles,is_pinned,created_at')
-                  .order('created_at', { ascending: false })
-                  .limit(200)
-                  .then(({ data, error }) => {
-                    if (!data || error) return;
-                    set((state) => {
-                      const localMap = new Map(state.freedomPosts.map((p) => [p.id, p]));
-                      let changed = false;
-                      const updated = state.freedomPosts.map((post) => {
-                        const row = data.find((r: any) => r.id === post.id);
-                        if (!row) return post;
-                        const rawColor = row.color || '#ffc900';
-                        const parts = rawColor.split('||');
-                        const dbStatus = parts[1] || row.status || post.status;
-                        const dbLikedBy: string[] = Array.isArray(row.liked_by_users) ? row.liked_by_users : [];
-                        const useLikedBy = dbLikedBy.length >= (post.liked_by_users?.length || 0) ? dbLikedBy : post.liked_by_users;
-                        if (post.status !== dbStatus || post.likes_count !== useLikedBy.length || !!post.is_pinned !== !!row.is_pinned) {
-                          changed = true;
-                          return { ...post, status: dbStatus as any, likes_count: useLikedBy.length, liked_by_users: useLikedBy, is_pinned: !!row.is_pinned };
-                        }
-                        return post;
-                      });
-                      if (!changed) return state;
-                      try { localStorage.setItem('capitalk_freedom_wall_v1', JSON.stringify(updated)); } catch (e) {}
-                      return { freedomPosts: updated };
-                    });
-                  }, () => {});
-              } catch (e) {}
-            }, 15000);
           } catch (e) {}
         }
 
@@ -3692,23 +3041,25 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('users')
-              .upsert(
-                {
-                  id: persistentId,
-                  username: trimmedUsername,
-                  department,
-                  avatar_url: newUser.avatar_url,
-                  bio: newUser.bio,
-                  status: 'online',
-                },
-                { onConflict: 'id' }
-              )
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (db && isFirebaseConfigured) {
+          setDoc(
+            doc(db, COLLECTIONS.USERS, persistentId),
+            {
+              id: persistentId,
+              username: trimmedUsername,
+              username_lower: trimmedUsername.toLowerCase(),
+              department,
+              avatar_url: newUser.avatar_url || null,
+              bio: newUser.bio || '',
+              status: 'online',
+              is_banned: false,
+              is_admin: false,
+              skipped_partner_ids: get().recentPartnerIds || [],
+              created_at: newUser.created_at,
+              updated_at: new Date().toISOString(),
+            },
+            { merge: true }
+          ).catch(() => {});
         }
 
         const freedomPosts = get().freedomPosts || [];
@@ -3922,41 +3273,39 @@ export const useChatStore = create<ChatStoreState>()(
           );
         });
 
-        // Prune expired recent partners (cooldown: 3 minutes)
-        const now = Date.now();
-        let validRecentIds: string[] = [];
-        if (typeof window !== 'undefined') {
+        // Persistent skip list (no expiry) + Firestore cross-device persistence
+        const rawLocal = typeof window !== 'undefined' ? localStorage.getItem('capitalk_recent_partners_v1') : null;
+        let persistedSkippedIds: string[] = [];
+        if (rawLocal) {
           try {
-            const raw = localStorage.getItem('capitalk_recent_partners_v1');
-            if (raw) {
-              const list: { partnerId: string; timestamp: number }[] = JSON.parse(raw);
-              const valid = list.filter((p) => p && p.partnerId && now - p.timestamp < 180000);
-              validRecentIds = valid.map((p) => p.partnerId);
-              localStorage.setItem('capitalk_recent_partners_v1', JSON.stringify(valid));
+            const parsed = JSON.parse(rawLocal);
+            if (Array.isArray(parsed)) {
+              persistedSkippedIds = parsed
+                .map((p: any) => (typeof p === 'string' ? p : p?.partnerId))
+                .filter((id: any): id is string => typeof id === 'string' && id.length > 0);
             }
-          } catch (e) {}
+          } catch {}
         }
-        set({ recentPartnerIds: validRecentIds });
+        const mergedSkippedIds = Array.from(
+          new Set([...(get().recentPartnerIds || []), ...persistedSkippedIds, ...(currentUser.skipped_partner_ids || [])])
+        );
+        set({ recentPartnerIds: mergedSkippedIds });
 
-        // Upsert searching status to PostgreSQL public.queue table
-        if (isSupabaseConfigured && supabase && currentUser) {
+        // Persist searching status to Firestore queue only when WebSocket fallback is needed or active
+        if (isFirebaseConfigured && db && currentUser) {
           const dbFilter = ['anyone', 'same', 'different'].includes(queueFilter) ? queueFilter : 'anyone';
-          try {
-            supabase
-              .from('queue')
-              .upsert(
-                {
-                  user_id: currentUser.id,
-                  filter: dbFilter,
-                  searching_since: new Date().toISOString(),
-                },
-                { onConflict: 'user_id' }
-              )
-              .then(() => {}, () => {});
-          } catch (e) {}
+          setDoc(
+            doc(db, COLLECTIONS.QUEUE, currentUser.id),
+            {
+              user_id: currentUser.id,
+              filter: dbFilter,
+              searching_since: new Date().toISOString(),
+            },
+            { merge: true }
+          ).catch(() => {});
         }
 
-        matchmakingEngine.joinQueue(currentUser, queueFilter, validRecentIds);
+        matchmakingEngine.joinQueue(currentUser, queueFilter, mergedSkippedIds);
       },
 
       cancelSearch: () => {
@@ -3964,14 +3313,8 @@ export const useChatStore = create<ChatStoreState>()(
         if (searchTimer) clearInterval(searchTimer);
         if (currentUser) {
           matchmakingEngine.leaveQueue(currentUser.id);
-          if (isSupabaseConfigured && supabase) {
-            try {
-              supabase
-                .from('queue')
-                .delete()
-                .eq('user_id', currentUser.id)
-                .then(() => {}, () => {});
-            } catch (e) {}
+          if (isFirebaseConfigured && db) {
+            deleteDoc(doc(db, COLLECTIONS.QUEUE, currentUser.id)).catch(() => {});
           }
         }
         set({ isSearching: false, searchingTimeSeconds: 0, viewState: 'queue' });
@@ -4221,14 +3564,8 @@ export const useChatStore = create<ChatStoreState>()(
         }
         if (currentUser) {
           matchmakingEngine.leaveQueue(currentUser.id);
-          if (isSupabaseConfigured && supabase) {
-            try {
-              supabase
-                .from('queue')
-                .delete()
-                .eq('user_id', currentUser.id)
-                .then(() => {}, () => {});
-            } catch (e) {}
+          if (isFirebaseConfigured && db) {
+            deleteDoc(doc(db, COLLECTIONS.QUEUE, currentUser.id)).catch(() => {});
           }
         }
         set({ activeRoom: null, messages: [], viewState: 'queue', partnerLeft: false, partnerLeftReason: null, bayotCount: 0 });
@@ -4273,23 +3610,18 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('reports')
-              .insert({
-                id: newReport.id,
-                reporter_id: newReport.reporter_id,
-                reporter_username: newReport.reporter_username,
-                reported_user_id: newReport.reported_user_id,
-                reported_username: newReport.reported_username,
-                reason: newReport.reason,
-                description: newReport.description,
-                status: 'pending',
-                created_at: newReport.created_at,
-              })
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (isFirebaseConfigured && db) {
+          setDoc(doc(db, COLLECTIONS.REPORTS, newReport.id), {
+            id: newReport.id,
+            reporter_id: newReport.reporter_id,
+            reporter_username: newReport.reporter_username,
+            reported_user_id: newReport.reported_user_id,
+            reported_username: newReport.reported_username,
+            reason: newReport.reason,
+            description: newReport.description,
+            status: 'pending',
+            created_at: newReport.created_at,
+          }).catch(() => {});
         }
 
         // Send real-time WS report broadcast if connection available
@@ -4330,20 +3662,19 @@ export const useChatStore = create<ChatStoreState>()(
           ...(blockedUsers || []).filter((u) => u.id !== partner.id),
         ];
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('blocks')
-              .upsert(
-                { blocker_id: currentUser.id, blocked_id: partner.id },
-                { onConflict: 'blocker_id,blocked_id' }
-              )
-              .then(({ error }) => {
-                if (error && !error.message?.includes('duplicate key')) {
-                  console.error('[Supabase Block Error]', error.message);
-                }
-              }, () => {});
-          } catch (e) {}
+        if (isFirebaseConfigured && db) {
+          const blockDocId = `${currentUser.id}_${partner.id}`;
+          setDoc(
+            doc(db, COLLECTIONS.BLOCKS, blockDocId),
+            {
+              blocker_id: currentUser.id,
+              blocked_id: partner.id,
+              created_at: new Date().toISOString(),
+            },
+            { merge: true }
+          ).catch((err) => {
+            console.error('[Firestore Block Error]', err?.message || err);
+          });
         }
 
         set({
@@ -4365,14 +3696,9 @@ export const useChatStore = create<ChatStoreState>()(
         const updatedBlockedIds = (blockedUserIds || []).filter((id) => id !== userId);
         const updatedBlockedUsers = (blockedUsers || []).filter((u) => u.id !== userId);
 
-        if (supabase && isSupabaseConfigured && currentUser) {
-          try {
-            supabase
-              .from('blocks')
-              .delete()
-              .or(`and(blocker_id.eq.${currentUser.id},blocked_id.eq.${userId}),and(blocker_id.eq.${userId},blocked_id.eq.${currentUser.id})`)
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (isFirebaseConfigured && db && currentUser) {
+          deleteDoc(doc(db, COLLECTIONS.BLOCKS, `${currentUser.id}_${userId}`)).catch(() => {});
+          deleteDoc(doc(db, COLLECTIONS.BLOCKS, `${userId}_${currentUser.id}`)).catch(() => {});
         }
 
         set({
@@ -4387,14 +3713,19 @@ export const useChatStore = create<ChatStoreState>()(
 
       unblockAllUsers: () => {
         const { currentUser } = get();
-        if (supabase && isSupabaseConfigured && currentUser) {
-          try {
-            supabase
-              .from('blocks')
-              .delete()
-              .or(`blocker_id.eq.${currentUser.id},blocked_id.eq.${currentUser.id}`)
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (isFirebaseConfigured && db && currentUser) {
+          const firestoreDb = db;
+          Promise.all([
+            getDocs(query(collection(firestoreDb, COLLECTIONS.BLOCKS), where('blocker_id', '==', currentUser.id))),
+            getDocs(query(collection(firestoreDb, COLLECTIONS.BLOCKS), where('blocked_id', '==', currentUser.id))),
+          ])
+            .then(([snapA, snapB]) => {
+              const batch = writeBatch(firestoreDb);
+              snapA.docs.forEach((d) => batch.delete(d.ref));
+              snapB.docs.forEach((d) => batch.delete(d.ref));
+              return batch.commit();
+            })
+            .catch(() => {});
         }
 
         set({
@@ -4442,25 +3773,20 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('reports')
-              .insert({
-                id: newReport.id,
-                reporter_id: newReport.reporter_id,
-                reporter_username: newReport.reporter_username,
-                reported_user_id: newReport.reported_user_id,
-                reported_username: newReport.reported_username,
-                reason: newReport.reason,
-                description: newReport.description,
-                status: 'pending',
-                target_type: 'freedom_post',
-                post_id: postId,
-                created_at: newReport.created_at,
-              })
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (isFirebaseConfigured && db) {
+          setDoc(doc(db, COLLECTIONS.REPORTS, newReport.id), {
+            id: newReport.id,
+            reporter_id: newReport.reporter_id,
+            reporter_username: newReport.reporter_username,
+            reported_user_id: newReport.reported_user_id,
+            reported_username: newReport.reported_username,
+            reason: newReport.reason,
+            description: newReport.description,
+            status: 'pending',
+            target_type: 'freedom_post',
+            post_id: postId,
+            created_at: newReport.created_at,
+          }).catch(() => {});
         }
 
         try {
@@ -4533,21 +3859,22 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('reports')
-              .update({ status: (action === 'ban' || action === 'delete_post') ? 'reviewed' : 'dismissed' })
-              .eq('id', reportId)
-              .then(() => {}, () => {});
-
-            if (action === 'ban' && targetReport) {
-              supabase
-                .from('banned_users')
-                .upsert({ user_id: targetReport.reported_user_id })
-                .then(() => {}, () => {});
-            }
-          } catch (e) {}
+        const adminToken = getAdminToken();
+        if (adminToken) {
+          fetch('/api/admin/dashboard', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-token': adminToken,
+            },
+            body: JSON.stringify({
+              action: 'resolve_report',
+              reportId,
+              resolution: action,
+              adminRemark: remarkText,
+              reportedUserId: targetReport?.reported_user_id,
+            }),
+          }).catch(() => {});
         }
 
         set({
@@ -4607,39 +3934,21 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            if (isCurrentlyBanned) {
-              supabase
-                .from('banned_users')
-                .delete()
-                .or(`user_id.eq.${cleanTarget},username.ilike.${cleanTarget},ip_address.eq.${cleanTarget},device_id.eq.${cleanTarget}`)
-                .then(() => {}, () => {});
-
-              try {
-                supabase
-                  .from('device_sessions')
-                  .update({ is_banned: false, risk_score: 0 })
-                  .or(`device_id.eq.${cleanTarget},ip_address.eq.${cleanTarget}`)
-                  .then(() => {}, () => {});
-              } catch (e) {}
-            } else {
-              const isIpFormat = cleanTarget.includes('.') || cleanTarget.includes(':');
-              const payload: any = {
-                reason: banReason,
-                banned_at: new Date().toISOString(),
-              };
-              if (isIpFormat) {
-                payload.ip_address = cleanTarget;
-              } else {
-                payload.user_id = cleanTarget;
-                payload.username = cleanTarget;
-                if (effectiveIp) payload.ip_address = effectiveIp;
-              }
-
-              supabase.from('banned_users').upsert(payload).then(() => {}, () => {});
-            }
-          } catch (e) {}
+        const adminToken = getAdminToken();
+        if (adminToken) {
+          fetch('/api/admin/dashboard', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-token': adminToken,
+            },
+            body: JSON.stringify({
+              action: isCurrentlyBanned ? 'unban' : 'ban',
+              target: cleanTarget,
+              ip: effectiveIp,
+              reason: banReason,
+            }),
+          }).catch(() => {});
         }
 
         set({
@@ -4667,6 +3976,7 @@ export const useChatStore = create<ChatStoreState>()(
           department: postData.department || (currentUser ? currentUser.department : 'General'),
           author_avatar: postData.author_avatar || currentUser?.avatar_url || getAvatarForPseudonym(postData.author_alias || 'Anon'),
           author_bio: postData.author_bio || currentUser?.bio || '',
+          title: postData.title?.trim() || undefined,
           message: postData.message,
           color: postData.color || '#ffc900',
           song_title: postData.song_title,
@@ -4677,9 +3987,10 @@ export const useChatStore = create<ChatStoreState>()(
           dedicated_to: postData.dedicated_to,
           poll_question: postData.poll_question,
           poll_options: postData.poll_options,
-          image_url: postData.image_url,
-          image_type: postData.image_type,
+          image_url: postData.image_type === 'gif' ? postData.image_url : undefined,
+          image_type: postData.image_type === 'gif' ? 'gif' : undefined,
           likes_count: 0,
+          comments_count: 0,
           liked_by_users: [],
           is_admin: !!postData.is_admin,
           status: postData.is_admin ? 'approved' : 'pending',
@@ -4796,14 +4107,19 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            const post = updated.find(p => p.id === postId);
-            if (post) {
-              const encodedColor = encodePostColor(post);
-              supabase.from('freedom_posts').update({ color: encodedColor, status: 'approved' }).eq('id', postId).then(() => {}, () => {});
-            }
-          } catch (e) {}
+        const adminToken = getAdminToken();
+        if (adminToken) {
+          fetch('/api/freedom-wall/moderate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-token': adminToken,
+            },
+            body: JSON.stringify({
+              action: 'approve',
+              postId,
+            }),
+          }).catch(() => {});
         }
 
         set({
@@ -4813,7 +4129,7 @@ export const useChatStore = create<ChatStoreState>()(
       },
 
       deleteFreedomPost: (postId: string) => {
-        const { freedomPosts, myPostIds } = get();
+        const { freedomPosts, myPostIds, myPseudonyms, currentUser } = get();
         const updated = freedomPosts.filter((p) => p.id !== postId);
         const updatedMyPostIds = (myPostIds || []).filter((id) => id !== postId);
 
@@ -4830,11 +4146,24 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase.from('freedom_posts').delete().eq('id', postId).then(() => {}, () => {});
-          } catch (e) {}
-        }
+        const adminToken = getAdminToken();
+        const userId =
+          currentUser?.id ||
+          (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') : '') ||
+          '';
+        fetch('/api/freedom-wall/moderate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(adminToken ? { 'x-admin-token': adminToken } : {}),
+          },
+          body: JSON.stringify({
+            action: 'delete',
+            postId,
+            userId,
+            pseudonyms: myPseudonyms || [],
+          }),
+        }).catch(() => {});
 
         set({
           freedomPosts: updated,
@@ -4872,14 +4201,20 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('freedom_posts')
-              .update({ is_pinned: isNowPinned, pinned_at: isNowPinned ? nowIso : null })
-              .eq('id', postId)
-              .then(() => {}, () => {});
-          } catch (e) {}
+        const adminToken = getAdminToken();
+        if (adminToken) {
+          fetch('/api/freedom-wall/moderate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-token': adminToken,
+            },
+            body: JSON.stringify({
+              action: 'pin',
+              postId,
+              isPinned: isNowPinned,
+            }),
+          }).catch(() => {});
         }
 
         set({
@@ -4964,81 +4299,40 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            const updatedPost = updated.find((p) => p.id === postId);
-            if (updatedPost) {
-              const encodedColor = encodePostColor(updatedPost);
-              supabase
-                .from('freedom_posts')
-                .update({
-                  likes_count: updatedPost.likes_count,
-                  liked_by_users: updatedPost.liked_by_users,
-                  liked_by_profiles: updatedPost.liked_by_profiles || {},
-                  color: encodedColor,
-                })
-                .eq('id', postId)
-                .then(
-                  ({ error }) => {
-                    if (error) console.error('Error updating post like in Supabase:', error);
-                  },
-                  (err) => console.error('Supabase update error:', err)
-                );
+        if (db && isFirebaseConfigured) {
+          const updatedPost = updated.find((p) => p.id === postId);
+          if (updatedPost) {
+            updateDoc(doc(db, COLLECTIONS.FREEDOM_POSTS, postId), {
+              likes_count: updatedPost.likes_count,
+              liked_by_users: updatedPost.liked_by_users,
+              liked_by_profiles: updatedPost.liked_by_profiles || {},
+            }).catch((err) => {
+              console.error('Error updating post like in Firestore:', err);
+            });
 
-              if (isNewLike) {
-                const actorUsername = currentUser?.username || 'CU Student';
-                const actorAlias = `@${actorUsername}`;
-                const actorAvatar = currentUser?.avatar_url || getAvatarForPseudonym(actorUsername);
-                const targetUserId = targetPost.author_id || targetPost.id;
-                
-                // 1. Send to user-specific channel
-                const userChannel = supabase.channel(`user:${targetUserId}:notifications`);
-                userChannel.send({
-                  type: 'broadcast',
-                  event: 'new_notification',
-                  payload: {
-                    target_user_id: targetUserId,
-                    post_id: postId,
-                    type: 'like',
-                    actor_alias: actorAlias,
-                    actor_username: actorUsername,
-                    actor_avatar: actorAvatar,
-                    actor_department: currentUser?.department || 'Engineering',
-                    message_snippet: targetPost.message.slice(0, 60),
-                  },
-                }).then(() => {}, () => {});
+            if (isNewLike && targetPost) {
+              const actorUsername = currentUser?.username || 'CU Student';
+              const actorAlias = `@${actorUsername}`;
+              const actorAvatar = currentUser?.avatar_url || getAvatarForPseudonym(actorUsername);
+              const targetUserId = targetPost.author_id || targetPost.id;
+              const notifId = 'notif_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
 
-                // 2. Broadcast to global wall events channel (guarantees delivery across all pagination pages/devices)
-                const wallChan = supabase.channel('capitalk_global_wall_events');
-                wallChan.send({
-                  type: 'broadcast',
-                  event: 'FREEDOM_WALL_LIKE',
-                  payload: {
-                    postId,
-                    actorAlias,
-                    actorUsername,
-                    actorAvatar,
-                    actorDept: currentUser?.department || 'Engineering',
-                    messageSnippet: targetPost.message.slice(0, 60),
-                    likerId: userId,
-                    targetAuthorId: targetPost.author_id,
-                    targetAuthorAlias: targetPost.author_alias,
-                  },
-                }).then(() => {}, () => {});
-
-                supabase.from('notifications').insert({
-                  id: 'notif_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-                  target_user_id: targetUserId,
-                  post_id: postId,
-                  type: 'like',
-                  actor_alias: actorAlias,
-                  actor_department: currentUser?.department || 'Engineering',
-                  message_snippet: targetPost.message.slice(0, 60),
-                  read: false,
-                }).then(() => {}, () => {});
-              }
+              setDoc(doc(db, COLLECTIONS.NOTIFICATIONS, notifId), {
+                id: notifId,
+                target_user_id: targetUserId,
+                target_keys: buildNotificationTargetKeys(targetUserId, targetPost.author_alias),
+                post_id: postId,
+                type: 'like',
+                actor_alias: actorAlias,
+                actor_username: actorUsername,
+                actor_avatar: actorAvatar,
+                actor_department: currentUser?.department || 'Engineering',
+                message_snippet: targetPost.message.slice(0, 60),
+                read: false,
+                created_at: new Date().toISOString(),
+              }).catch(() => {});
             }
-          } catch (e) {}
+          }
         }
 
         set({ freedomPosts: updated });
@@ -5096,26 +4390,13 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            const updatedPost = updated.find((p) => p.id === postId);
-            if (updatedPost) {
-              const pollMeta = JSON.stringify({ question: updatedPost.poll_question || '', options: updatedPost.poll_options });
-              const encodedColor = `${updatedPost.color}||${updatedPost.status || 'approved'}||${JSON.stringify(updatedPost.liked_by_profiles || {})}||${pollMeta}`;
-              supabase
-                .from('freedom_posts')
-                .update({
-                  color: encodedColor,
-                  poll_question: updatedPost.poll_question || null,
-                  poll_options: updatedPost.poll_options || [],
-                })
-                .eq('id', postId)
-                .then(
-                  () => {},
-                  () => {}
-                );
-            }
-          } catch (e) {}
+        if (db && isFirebaseConfigured) {
+          const updatedPost = updated.find((p) => p.id === postId);
+          if (updatedPost) {
+            updateDoc(doc(db, COLLECTIONS.FREEDOM_POSTS, postId), {
+              poll_options: updatedPost.poll_options || [],
+            }).catch(() => {});
+          }
         }
 
         set({ freedomPosts: updated });
@@ -5154,33 +4435,21 @@ export const useChatStore = create<ChatStoreState>()(
           });
         } catch (e) {}
 
-
-
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('messages')
-              .insert({
-                id: 'msg_ann_' + announcementObj.id,
-                room_id: 'global_broadcast',
-                sender_id: 'system_announcement',
-                sender_username: '📢 Campus Announcement',
-                message: message.trim(),
-                created_at: new Date().toISOString(),
-              })
-              .then(() => {}, () => {});
-
-            const annChannel = supabase.channel('capitalk_global_announcements_v1');
-            annChannel.subscribe((status) => {
-              if (status === 'SUBSCRIBED') {
-                annChannel.send({
-                  type: 'broadcast',
-                  event: 'announcement',
-                  payload: announcementObj,
-                });
-              }
-            });
-          } catch (e) {}
+        // 3. Persist broadcast via verified Admin API route
+        const adminToken = getAdminToken();
+        if (adminToken) {
+          fetch('/api/admin/dashboard', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-token': adminToken,
+            },
+            body: JSON.stringify({
+              action: 'broadcast',
+              id: announcementObj.id,
+              message: message.trim(),
+            }),
+          }).catch(() => {});
         }
 
         const { activeRoom, messages } = get();
@@ -5244,19 +4513,16 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('feedback')
-              .insert({
-                user_id: newFeedback.user_id,
-                username: newFeedback.username,
-                category: newFeedback.category,
-                rating: newFeedback.rating,
-                message: newFeedback.message,
-              })
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (db && isFirebaseConfigured) {
+          setDoc(doc(db, COLLECTIONS.FEEDBACK, newFeedback.id), {
+            id: newFeedback.id,
+            user_id: newFeedback.user_id || null,
+            username: newFeedback.username,
+            category: newFeedback.category,
+            rating: newFeedback.rating,
+            message: newFeedback.message,
+            created_at: newFeedback.created_at,
+          }).catch(() => {});
         }
       },
 
@@ -5323,42 +4589,38 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        // 3. Broadcast to Supabase Realtime channel for ALL devices/browsers
-        broadcastGlobalRealtime('loudspeaker_book', newBooking);
+        // 3. Emit via active room channel if in a room
         if (isInstant) {
-          broadcastGlobalRealtime('loudspeaker_live_start', newBooking);
           try {
             roomManager.sendLoudspeakerEvent('start', { booking: newBooking });
           } catch (e) {}
         }
 
-        // 4. Persist to PostgreSQL database for cross-device consistency
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('loudspeaker_bookings')
-              .upsert({
-                id: newBooking.id,
-                user_id: newBooking.user_id,
-                author_alias: newBooking.author_alias,
-                department: newBooking.department,
-                message: newBooking.message,
-                theme_color: newBooking.theme_color,
-                song_title: newBooking.song_title || null,
-                song_artist: newBooking.song_artist || null,
-                scheduled_at: newBooking.scheduled_at,
-                slot_label: newBooking.slot_label || null,
-                duration_seconds: newBooking.duration_seconds || 30,
-                status: newBooking.status,
-                reaction_counts: newBooking.reaction_counts,
-                created_at: newBooking.created_at,
-              })
-              .then(({ error }) => {
-                if (error) {
-                  console.warn('[Loudspeaker DB Error]', error.message);
-                }
-              }, (err) => console.warn('[Loudspeaker DB Error]', err));
-          } catch (e) {}
+        // 4. Persist to Cloud Firestore for cross-device consistency
+        if (db && isFirebaseConfigured) {
+          setDoc(
+            doc(db, COLLECTIONS.LOUDSPEAKER_BOOKINGS, newBooking.id),
+            {
+              id: newBooking.id,
+              user_id: newBooking.user_id,
+              author_alias: newBooking.author_alias,
+              department: newBooking.department,
+              message: newBooking.message,
+              theme_color: newBooking.theme_color || null,
+              song_title: newBooking.song_title || null,
+              song_artist: newBooking.song_artist || null,
+              song_preview_url: newBooking.song_preview_url || null,
+              scheduled_at: newBooking.scheduled_at,
+              slot_label: newBooking.slot_label || null,
+              duration_seconds: newBooking.duration_seconds || 30,
+              status: newBooking.status,
+              reaction_counts: newBooking.reaction_counts,
+              created_at: newBooking.created_at,
+            },
+            { merge: true }
+          ).catch((err) => {
+            console.warn('[Loudspeaker Firestore Error]', err?.message || err);
+          });
         }
       },
 
@@ -5393,19 +4655,14 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        broadcastGlobalRealtime('loudspeaker_cancel', { bookingId });
         try {
           roomManager.sendLoudspeakerEvent('end', {});
         } catch (e) {}
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('loudspeaker_bookings')
-              .update({ status: 'cancelled' })
-              .eq('id', bookingId)
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (db && isFirebaseConfigured) {
+          updateDoc(doc(db, COLLECTIONS.LOUDSPEAKER_BOOKINGS, bookingId), {
+            status: 'cancelled',
+          }).catch(() => {});
         }
       },
 
@@ -5451,23 +4708,14 @@ export const useChatStore = create<ChatStoreState>()(
           } catch (e) {}
         }
 
-        broadcastGlobalRealtime('loudspeaker_reaction', {
-          bookingId: active.id,
-          emoji,
-        });
-
         try {
           roomManager.sendLoudspeakerEvent('react', { emoji });
         } catch (e) {}
 
-        if (supabase && isSupabaseConfigured) {
-          try {
-            supabase
-              .from('loudspeaker_bookings')
-              .update({ reaction_counts: updatedActive.reaction_counts })
-              .eq('id', active.id)
-              .then(() => {}, () => {});
-          } catch (e) {}
+        if (db && isFirebaseConfigured) {
+          updateDoc(doc(db, COLLECTIONS.LOUDSPEAKER_BOOKINGS, active.id), {
+            reaction_counts: updatedActive.reaction_counts,
+          }).catch(() => {});
         }
       },
     }),

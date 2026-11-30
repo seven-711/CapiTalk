@@ -1,4 +1,5 @@
-import { supabase, isSupabaseConfigured } from '../supabase/client';
+import { db, isFirebaseConfigured, COLLECTIONS } from '../firebase/client';
+import { collection, query, where, limit, getDocs } from 'firebase/firestore';
 
 /**
  * Safety & Moderation Utility for CapiTalk
@@ -75,15 +76,16 @@ export const checkUsernameAvailability = async (
     };
   }
 
-  if (supabase && isSupabaseConfigured) {
+  if (db && isFirebaseConfigured) {
     try {
-      const { data } = await supabase
-        .from('users')
-        .select('id, username')
-        .ilike('username', trimmed);
-
-      if (data && data.length > 0) {
-        const takenUser = data.find((u: any) => u.id !== currentUserId);
+      const q = query(
+        collection(db, COLLECTIONS.USERS),
+        where('username_lower', '==', lower),
+        limit(5)
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const takenUser = snap.docs.find((d) => d.id !== currentUserId && d.data().id !== currentUserId);
         if (takenUser) {
           return {
             isAvailable: false,
@@ -92,7 +94,7 @@ export const checkUsernameAvailability = async (
         }
       }
     } catch (e) {
-      console.warn('Error checking username in Supabase:', e);
+      console.warn('Error checking username in Firestore:', e);
     }
   }
 

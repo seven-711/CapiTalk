@@ -18,13 +18,16 @@ export interface KeptConnection {
 export interface UserProfile {
   id: string;
   username: string;
+  username_lower?: string;
   department: DepartmentType;
   avatar_url?: string;
   bio?: string;
   status: UserStatus;
   is_banned?: boolean;
   is_admin?: boolean;
+  skipped_partner_ids?: string[];
   created_at?: string;
+  updated_at?: string;
 }
 
 export type QueueFilter = "anyone" | "same" | "different" | DepartmentType;
@@ -112,6 +115,7 @@ export interface FreedomPollOption {
 
 export interface FreedomPost {
   id: string;
+  title?: string;
   author_id?: string;
   author_alias: string;
   department: string;

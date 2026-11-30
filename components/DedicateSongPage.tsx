@@ -5,6 +5,7 @@ import { useChatStore } from '../lib/store/useChatStore';
 import { getAvatarForPseudonym } from '../lib/constants';
 import { analyzeContentModeration } from '../lib/utils/profanityFilter';
 import { getOrCreatePersistentUUID } from '../lib/utils/uuid';
+import { countWords, validatePostBody, validatePostTitle, MAX_POST_BODY_WORDS, MAX_POST_TITLE_WORDS } from '../lib/utils/textLimits';
 import {
   ArrowLeft,
   X,
@@ -22,27 +23,14 @@ import {
   ShieldAlert,
   Disc,
 } from 'lucide-react';
-
-const isColorDark = (hexColor?: string | null): boolean => {
-  if (!hexColor) return false;
-  const hex = hexColor.replace('#', '');
-  if (hex.length !== 6 && hex.length !== 3) return false;
-  const fullHex = hex.length === 3
-    ? hex.split('').map((c) => c + c).join('')
-    : hex;
-  const r = parseInt(fullHex.substring(0, 2), 16);
-  const g = parseInt(fullHex.substring(2, 4), 16);
-  const b = parseInt(fullHex.substring(4, 6), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance < 0.55;
-};
+import { isColorDark } from '../lib/utils';
 
 const MUSIC_POST_COLORS = [
-  { name: 'Warm Cream', hex: '#fff1f3' },
-  { name: 'Gold', hex: '#ffc900' },
-  { name: 'Pink', hex: '#ff90e8' },
-  { name: 'Mint', hex: '#00e599' },
-  { name: 'Sky', hex: '#7dd3fc' },
+  { name: 'Sandstone', hex: '#f5f1e4' },
+  { name: 'Sunshine', hex: '#f5e211' },
+  { name: 'Coral', hex: '#ff705d' },
+  { name: 'Grass', hex: '#8ed462' },
+  { name: 'Sky', hex: '#2ba0ff' },
   { name: 'Maroon', hex: '#701a31' },
   { name: 'Crimson', hex: '#c41e3a' },
 ];
@@ -118,12 +106,15 @@ export const DedicateSongPage: React.FC = () => {
   }, [isAdminUser]);
 
   // Form State
+  const [title, setTitle] = useState('');
   const [dedicatedTo, setDedicatedTo] = useState('');
   const [message, setMessage] = useState('');
-  const [selectedColor, setSelectedColor] = useState('#fff1f3');
+  const [selectedColor, setSelectedColor] = useState('#f5f1e4');
   const [moderationError, setModerationError] = useState<string | null>(null);
   const [songRequiredError, setSongRequiredError] = useState(false);
   const [dedicatedToRequiredError, setDedicatedToRequiredError] = useState(false);
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [messageTouched, setMessageTouched] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Song Search State
@@ -134,6 +125,8 @@ export const DedicateSongPage: React.FC = () => {
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const songInputRef = useRef<HTMLInputElement | null>(null);
   const dedicatedToInputRef = useRef<HTMLInputElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Rate limit / cooldown state
   const COOLDOWN_SECONDS = 60;
@@ -233,8 +226,19 @@ export const DedicateSongPage: React.FC = () => {
       return;
     }
 
-    if (message.trim().length > 300) {
-      setModerationError('Dedication message cannot exceed 300 characters.');
+    const titleCheck = validatePostTitle(title);
+    if (!titleCheck.valid) {
+      setTitleTouched(true);
+      setModerationError(titleCheck.error || 'Title cannot exceed 20 words.');
+      titleInputRef.current?.focus();
+      return;
+    }
+
+    const bodyCheck = validatePostBody(message, { allowEmpty: true });
+    if (!bodyCheck.valid) {
+      setMessageTouched(true);
+      setModerationError(bodyCheck.error || 'Message cannot exceed 1000 words.');
+      messageInputRef.current?.focus();
       return;
     }
 
@@ -249,10 +253,20 @@ export const DedicateSongPage: React.FC = () => {
       }
     }
 
+    if (title.trim()) {
+      const titleCheck = analyzeContentModeration(title);
+      if (titleCheck.contains_profanity) {
+        setModerationError(`Title contains inappropriate language (${titleCheck.matched_terms.join(', ')}).`);
+        titleInputRef.current?.focus();
+        return;
+      }
+    }
+
     if (message.trim()) {
       const modResult = analyzeContentModeration(message);
       if (modResult.contains_profanity) {
         setModerationError(`Message contains inappropriate language (${modResult.matched_terms.join(', ')}).`);
+        messageInputRef.current?.focus();
         return;
       }
     }
@@ -261,6 +275,7 @@ export const DedicateSongPage: React.FC = () => {
       const nameCheck = analyzeContentModeration(dedicatedTo);
       if (nameCheck.contains_profanity) {
         setModerationError(`Dedication recipient name contains inappropriate language.`);
+        dedicatedToInputRef.current?.focus();
         return;
       }
     }
@@ -293,6 +308,7 @@ export const DedicateSongPage: React.FC = () => {
         department: authorDepartment,
         author_avatar: authorAvatar,
         author_bio: currentUser?.bio || '',
+        title: title.trim() || undefined,
         message: message.trim(),
         color: postAsAdmin ? '#701a31' : selectedColor,
         is_admin: postAsAdmin,
@@ -341,46 +357,46 @@ export const DedicateSongPage: React.FC = () => {
   const isDark = isColorDark(cardBgColor);
 
   return (
-    <div className="min-h-screen bg-[#f4f4f0] dark:bg-[#0e0e11] text-black dark:text-[#f4f4f6] font-sans pb-16 transition-colors duration-200">
+    <div className="min-h-screen bg-[var(--surface-canvas)] text-[var(--text-ink)] font-sans pb-16 transition-colors duration-200">
       {/* ── Main Composer Container ──────────────────────────────────────── */}
       <main className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
         {/* Error Alert */}
         {moderationError && (
-          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 font-bold text-xs flex items-center gap-2 animate-in fade-in duration-150 shadow-xs">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <div className="mb-4 p-3.5 bg-[var(--color-danger-bg)] border border-[var(--color-danger-border)] rounded-[20px] text-[var(--color-danger-ink)] font-medium text-xs flex items-center gap-2 animate-in fade-in duration-150">
+            <AlertCircle className="w-4 h-4 text-[var(--color-danger-ink)] shrink-0" />
             <span className="flex-1">{moderationError}</span>
-            <button type="button" onClick={() => setModerationError(null)} className="p-0.5 hover:bg-rose-100 rounded">
+            <button type="button" onClick={() => setModerationError(null)} className="p-1 hover:bg-black/5 dark:hover:bg-white/10 rounded-full cursor-pointer">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Composer Card with Modern Hairline Styling */}
-        <div className="bg-white dark:bg-[#18181b] border-y sm:border border-[#d1d5dc] dark:border-zinc-800 sm:rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs">
+        {/* Composer Card with Hairline Styling */}
+        <div className="bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] sm:rounded-[50px] p-5 sm:p-7 space-y-5">
           {/* Author Badge Info */}
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-gray-100 dark:border-zinc-800">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)]">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={previewAvatar}
                 alt={currentAuthorAlias}
-                className="w-9 h-9 rounded-full border border-[#d1d5dc] dark:border-zinc-700 object-cover bg-amber-50 shrink-0"
+                className="w-9 h-9 rounded-full border border-[var(--border-hairline)] object-cover bg-[var(--surface-sandstone)] shrink-0"
               />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-xs sm:text-sm text-black dark:text-white truncate">
+                  <span className="font-medium text-xs sm:text-sm text-[var(--text-ink)] truncate">
                     {currentAuthorAlias}
                   </span>
-                  <span className="text-[10px] font-bold px-1.5 py-0.2 bg-[#fff1f3] dark:bg-[#271216] text-[#701a31] dark:text-rose-400 rounded-md border border-[#701a31]/20 dark:border-rose-900/40 shrink-0">
+                  <span className="text-[10px] font-medium px-2 py-0.5 bg-[#701a31]/10 dark:bg-[#701a31]/30 text-[#701a31] dark:text-[var(--accent-maroon-ink)] rounded-full border border-[#701a31]/25 shrink-0">
                     {currentAuthorDept.replace('College of ', '')}
                   </span>
                 </div>
-                <p className="text-[11px] text-gray-400 dark:text-zinc-500 font-medium">Posting to Campus Music Wall</p>
+                <p className="text-[11px] text-[var(--text-muted)] font-normal">Posting to Campus Music Wall</p>
               </div>
             </div>
 
             {/* Admin Switcher */}
             {isAdminUser && (
-              <label className="flex items-center gap-1.5 cursor-pointer text-xs font-bold text-[#701a31] dark:text-rose-400">
+              <label className="flex items-center gap-1.5 cursor-pointer text-xs font-medium text-[#701a31] dark:text-[var(--accent-maroon-ink)]">
                 <input
                   type="checkbox"
                   checked={postAsAdmin}
@@ -397,12 +413,12 @@ export const DedicateSongPage: React.FC = () => {
 
           {/* 1. Song Search & Selection */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-black dark:text-white flex items-center justify-between">
+            <label className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between">
               <span className="flex items-center gap-1.5">
-                <span>Search Song to Dedicate <span className="text-rose-500">*</span></span>
+                <span>Search Song to Dedicate <span className="text-[var(--color-danger-ink)]">*</span></span>
               </span>
               {songRequiredError && !selectedSong && (
-                <span className="text-[11px] text-red-600 dark:text-red-400 font-bold">Required</span>
+                <span className="text-[11px] text-[var(--color-danger-ink)] font-medium">Required</span>
               )}
               {selectedSong && (
                 <button
@@ -412,7 +428,7 @@ export const DedicateSongPage: React.FC = () => {
                     setSongSearchQuery('');
                     setSongRequiredError(false);
                   }}
-                  className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  className="text-[11px] font-medium text-[#701a31] dark:text-[var(--accent-maroon-ink)] hover:underline cursor-pointer"
                 >
                   Change song
                 </button>
@@ -421,12 +437,12 @@ export const DedicateSongPage: React.FC = () => {
 
             {!selectedSong ? (
               <div className="relative">
-                <div className={`flex items-center rounded-xl px-3 py-2.5 transition-all shadow-2xs ${
+                <div className={`flex items-center rounded-[20px] px-3.5 py-2.5 transition-colors ${
                   songRequiredError
-                    ? 'border-2 border-red-500 ring-2 ring-red-500/20 bg-red-50/40 dark:bg-red-950/20'
-                    : 'bg-[#f4f4f0] dark:bg-zinc-800 border border-[#d1d5dc] dark:border-zinc-700 focus-within:border-black dark:focus-within:border-white focus-within:bg-white dark:focus-within:bg-zinc-900'
+                    ? 'border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)]'
+                    : 'bg-[var(--surface-canvas)] border border-[var(--border-hairline)] focus-within:border-[var(--text-ink)]'
                 }`}>
-                  <Search className={`w-4 h-4 mr-2 shrink-0 ${songRequiredError ? 'text-red-500' : 'text-gray-400 dark:text-zinc-500'}`} />
+                  <Search className={`w-4 h-4 mr-2 shrink-0 ${songRequiredError ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`} />
                   <input
                     ref={songInputRef}
                     type="text"
@@ -436,17 +452,17 @@ export const DedicateSongPage: React.FC = () => {
                       if (songRequiredError) setSongRequiredError(false);
                     }}
                     placeholder={songRequiredError ? 'Please search and select a song here...' : 'Type track name or artist (e.g., Sining, Birds of a Feather)...'}
-                    className="w-full text-xs sm:text-sm text-black dark:text-white placeholder-gray-400 dark:placeholder-zinc-500 bg-transparent border-0 focus:outline-none font-medium"
+                    className="w-full text-xs sm:text-sm text-[var(--text-ink)] placeholder-[var(--text-muted)] bg-transparent border-0 focus:outline-none font-medium"
                     autoFocus={songRequiredError}
                   />
                   {isSearchingSong && (
-                    <RefreshCw className="w-4 h-4 text-gray-400 dark:text-zinc-400 animate-spin shrink-0 ml-2" />
+                    <RefreshCw className="w-4 h-4 text-[var(--text-muted)] animate-spin shrink-0 ml-2" />
                   )}
                   {songSearchQuery && !isSearchingSong && (
                     <button
                       type="button"
                       onClick={() => setSongSearchQuery('')}
-                      className="p-0.5 text-gray-400 hover:text-black dark:hover:text-white rounded shrink-0 ml-2"
+                      className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-ink)] rounded-full shrink-0 ml-2 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -454,15 +470,15 @@ export const DedicateSongPage: React.FC = () => {
                 </div>
 
                 {songRequiredError && (
-                  <p className="text-xs font-bold text-red-600 dark:text-red-400 mt-1.5 flex items-center gap-1.5 animate-in fade-in duration-150">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
+                  <p className="text-xs font-medium text-[var(--color-danger-ink)] mt-1.5 flex items-center gap-1.5 animate-in fade-in duration-150">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-danger-ink)] inline-block" />
                     Please search and select a song before submitting.
                   </p>
                 )}
 
                 {/* Autocomplete Dropdown List */}
                 {songSearchResults.length > 0 && (
-                  <div className="absolute z-30 w-full mt-1.5 bg-white dark:bg-[#18181b] border border-black/20 dark:border-zinc-700 rounded-xl shadow-xl max-h-56 overflow-y-auto divide-y divide-gray-100 dark:divide-zinc-800 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="absolute z-30 w-full mt-1.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] max-h-56 overflow-y-auto divide-y divide-[var(--border-hairline)] animate-in fade-in zoom-in-95 duration-150">
                     {songSearchResults.map((track, i) => {
                       const img = track.image_url || (track.image?.[1]?.['#text'] && !track.image[1]['#text'].includes('2a96cbd8b46e442fc41c2b86b821562f') ? track.image[1]['#text'] : null);
                       return (
@@ -474,28 +490,28 @@ export const DedicateSongPage: React.FC = () => {
                             setSongSearchQuery('');
                             setSongRequiredError(false);
                           }}
-                          className="flex items-center gap-3 p-2.5 hover:bg-[#fff1f3] dark:hover:bg-zinc-800 cursor-pointer transition-colors"
+                          className="flex items-center gap-3 p-2.5 hover:bg-[var(--surface-sandstone)] cursor-pointer transition-colors"
                         >
                           {img ? (
-                            <img src={img} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded-lg border border-black/10 dark:border-zinc-700 object-cover shrink-0" />
+                            <img src={img} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded-[10px] border border-[var(--border-hairline)] object-cover shrink-0" />
                           ) : (
-                            <div className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-zinc-800 flex items-center justify-center border border-black/10 dark:border-zinc-700 shrink-0 text-xs">
+                            <div className="w-10 h-10 rounded-[10px] bg-[var(--surface-sandstone)] flex items-center justify-center border border-[var(--border-hairline)] shrink-0 text-xs">
                               🎵
                             </div>
                           )}
                           <div className="flex-1 min-w-0">
-                            <div className="text-xs sm:text-sm font-extrabold truncate text-black dark:text-white">{track.name || track.title}</div>
-                            <div className="text-[11px] font-semibold text-gray-500 dark:text-zinc-400 truncate flex items-center gap-1.5">
+                            <div className="text-xs sm:text-sm font-medium truncate text-[var(--text-ink)]">{track.name || track.title}</div>
+                            <div className="text-[11px] font-normal text-[var(--text-muted)] truncate flex items-center gap-1.5">
                               <span>{track.artist}</span>
                               {track.duration && (
                                 <>
                                   <span>·</span>
-                                  <span className="text-gray-400 dark:text-zinc-500 font-mono text-[10px]">{track.duration}</span>
+                                  <span className="font-mono text-[10px]">{track.duration}</span>
                                 </>
                               )}
                             </div>
                           </div>
-                          <span className="text-[10px] font-bold px-2.5 py-1 bg-black dark:bg-white text-white dark:text-black rounded-full shrink-0 shadow-2xs hover:bg-[#701a31] dark:hover:bg-zinc-200 transition-colors">
+                          <span className="text-[10px] font-medium px-3 py-1 bg-[#8ed462] text-[#2c2e2a] rounded-full shrink-0">
                             Select
                           </span>
                         </div>
@@ -506,7 +522,7 @@ export const DedicateSongPage: React.FC = () => {
               </div>
             ) : (
               /* Selected Song Card Display */
-              <div className="p-3 bg-[#fdfdfd] dark:bg-zinc-800/80 border border-black/15 dark:border-zinc-700 rounded-xl flex items-center gap-3 shadow-2xs relative">
+              <div className="p-3 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] flex items-center gap-3 relative">
                 {(() => {
                   const songImg = selectedSong.image_url ||
                     (selectedSong.image?.[2]?.['#text'] && !selectedSong.image[2]['#text'].includes('2a96cbd8b46e442fc41c2b86b821562f') ? selectedSong.image[2]['#text'] : null);
@@ -515,24 +531,24 @@ export const DedicateSongPage: React.FC = () => {
                       src={songImg}
                       alt={selectedSong.name}
                       referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-xl border border-black/10 dark:border-zinc-700 object-cover shrink-0 shadow-xs"
+                      className="w-12 h-12 rounded-[10px] border border-[var(--border-hairline)] object-cover shrink-0"
                     />
                   ) : (
-                    <div className="w-12 h-12 rounded-xl bg-neutral-900 text-white flex items-center justify-center shrink-0 shadow-xs">
-                      <Music className="w-5 h-5 text-[#ffc900]" />
+                    <div className="w-12 h-12 rounded-[10px] bg-[#2c2e2a] text-white flex items-center justify-center shrink-0">
+                      <Music className="w-5 h-5 text-[#f5e211]" />
                     </div>
                   );
                 })()}
 
                 <div className="flex-1 min-w-0">
-                  <h4 className="text-xs sm:text-sm font-black truncate text-black dark:text-white mt-0.5">{selectedSong.name}</h4>
-                  <p className="text-[11px] font-bold text-gray-500 dark:text-zinc-400 truncate">{selectedSong.artist}</p>
+                  <h4 className="text-xs sm:text-sm font-medium truncate text-[var(--text-ink)] mt-0.5">{selectedSong.name}</h4>
+                  <p className="text-[11px] font-normal text-[var(--text-muted)] truncate">{selectedSong.artist}</p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setSelectedSong(null)}
-                  className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-full transition-colors cursor-pointer"
+                  className="p-1.5 text-[var(--text-muted)] hover:text-[var(--color-danger-ink)] hover:bg-black/5 dark:hover:bg-white/10 rounded-full transition-colors cursor-pointer"
                   title="Remove selected song"
                 >
                   <X className="w-4 h-4" />
@@ -543,12 +559,12 @@ export const DedicateSongPage: React.FC = () => {
 
           {/* 2. Dedicated To (Required) */}
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-black dark:text-white flex items-center justify-between">
+            <label className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between">
               <span className="flex items-center gap-1.5">
-                <span>Dedicated To <span className="text-rose-500">*</span></span>
+                <span>Dedicated To <span className="text-[var(--color-danger-ink)]">*</span></span>
               </span>
               {dedicatedToRequiredError && !dedicatedTo.trim() && (
-                <span className="text-[11px] text-red-600 dark:text-red-400 font-bold">Required</span>
+                <span className="text-[11px] text-[var(--color-danger-ink)] font-medium">Required</span>
               )}
             </label>
             <input
@@ -561,15 +577,15 @@ export const DedicateSongPage: React.FC = () => {
               }}
               placeholder="e.g. Someone from Nursing, Crush, Bestie, or a Name..."
               maxLength={40}
-              className={`w-full text-xs sm:text-sm text-black dark:text-white px-3 py-2.5 rounded-xl transition-all font-medium shadow-2xs ${
+              className={`w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-[20px] transition-colors font-medium ${
                 dedicatedToRequiredError && !dedicatedTo.trim()
-                  ? 'border-2 border-red-500 ring-2 ring-red-500/20 bg-red-50/40 dark:bg-red-950/20 placeholder-red-400 focus:outline-none'
-                  : 'bg-[#f4f4f0] dark:bg-zinc-800 border border-[#d1d5dc] dark:border-zinc-700 focus:border-black dark:focus:border-white focus:bg-white dark:focus:bg-zinc-900 focus:outline-none'
+                  ? 'border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] text-[var(--color-danger-ink)] placeholder-[var(--color-danger-ink)]/60 focus:outline-none'
+                  : 'ui-input'
               }`}
             />
             {dedicatedToRequiredError && !dedicatedTo.trim() && (
-              <p className="text-xs font-bold text-red-600 dark:text-red-400 mt-1 flex items-center gap-1.5 animate-in fade-in duration-150">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
+              <p className="text-xs font-medium text-[var(--color-danger-ink)] mt-1 flex items-center gap-1.5 animate-in fade-in duration-150">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-danger-ink)] inline-block" />
                 Please specify who you are dedicating this song to.
               </p>
             )}
@@ -583,7 +599,7 @@ export const DedicateSongPage: React.FC = () => {
                     setDedicatedTo(chip);
                     if (dedicatedToRequiredError) setDedicatedToRequiredError(false);
                   }}
-                  className="text-[10px] font-bold px-2 py-0.5 bg-gray-100 dark:bg-zinc-800 hover:bg-[#fff1f3] dark:hover:bg-rose-950/40 hover:text-[#701a31] dark:hover:text-rose-400 text-gray-600 dark:text-zinc-300 rounded-full border border-gray-200 dark:border-zinc-700 transition-colors cursor-pointer"
+                  className="text-[10px] font-medium px-2.5 py-1 bg-[var(--surface-sandstone)] hover:bg-[#8ed462]/25 text-[var(--text-muted)] hover:text-[var(--text-ink)] rounded-full border border-[var(--border-hairline)] transition-colors cursor-pointer"
                 >
                   +{chip}
                 </button>
@@ -591,43 +607,81 @@ export const DedicateSongPage: React.FC = () => {
             </div>
           </div>
 
-          {/* 3. Dedication Note / Message (Optional) */}
+          {/* 3. Optional Note Title (Max 20 words) */}
           <div className="space-y-1">
-            <label className="text-xs font-bold text-black dark:text-white flex items-center justify-between">
+            <label htmlFor="dedicate-song-title" className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between">
+              <span>Note Title <span className="text-[var(--text-muted)] font-normal">(Optional)</span></span>
+              <span className={`text-[11px] font-medium ${countWords(title) > MAX_POST_TITLE_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
+                {countWords(title)}/{MAX_POST_TITLE_WORDS} words
+              </span>
+            </label>
+            <input
+              id="dedicate-song-title"
+              ref={titleInputRef}
+              type="text"
+              value={title}
+              onBlur={() => setTitleTouched(true)}
+              onChange={(e) => setTitle(e.target.value)}
+              aria-invalid={titleTouched && !validatePostTitle(title).valid}
+              aria-describedby={titleTouched && validatePostTitle(title).error ? 'dedicate-title-error' : undefined}
+              placeholder="Give your song dedication a short title..."
+              className="w-full ui-input text-xs sm:text-sm px-3.5 py-2.5 rounded-[20px] font-medium"
+            />
+            {titleTouched && validatePostTitle(title).error && (
+              <p id="dedicate-title-error" className="text-xs font-medium text-[var(--color-danger-ink)]">
+                {validatePostTitle(title).error}
+              </p>
+            )}
+          </div>
+
+          {/* 4. Dedication Note / Message (Optional, up to 1000 words) */}
+          <div className="space-y-1">
+            <label htmlFor="dedicate-song-message" className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between">
               <span>Dedication Note</span>
-              <span className="text-[11px] text-gray-400 dark:text-zinc-500 font-medium">{message.length}/300</span>
+              <span className={`text-[11px] font-medium ${countWords(message) > MAX_POST_BODY_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
+                {countWords(message)}/{MAX_POST_BODY_WORDS} words
+              </span>
             </label>
             <textarea
-              rows={3}
+              id="dedicate-song-message"
+              ref={messageInputRef}
+              rows={4}
               value={message}
+              onBlur={() => setMessageTouched(true)}
               onChange={(e) => setMessage(e.target.value)}
-              maxLength={300}
-              placeholder="Why are you dedicating this song? Add a short note, lyrics, or confession..."
-              className="w-full p-2.5 text-xs sm:text-sm text-black dark:text-white placeholder-gray-400 dark:placeholder-zinc-500 bg-[#f4f4f0] dark:bg-zinc-800 border border-[#d1d5dc] dark:border-zinc-700 rounded-xl focus:border-black dark:focus:border-white focus:bg-white dark:focus:bg-zinc-900 focus:outline-none resize-none leading-relaxed transition-all shadow-2xs font-medium"
+              aria-invalid={messageTouched && !validatePostBody(message, { allowEmpty: true }).valid}
+              aria-describedby={messageTouched && validatePostBody(message, { allowEmpty: true }).error ? 'dedicate-message-error' : undefined}
+              placeholder="Why are you dedicating this song? Add a note, lyrics, or confession (up to 1000 words)..."
+              className="w-full ui-input p-3 text-xs sm:text-sm rounded-[20px] resize-y leading-relaxed font-medium"
             />
+            {messageTouched && validatePostBody(message, { allowEmpty: true }).error && (
+              <p id="dedicate-message-error" className="text-xs font-medium text-[var(--color-danger-ink)]">
+                {validatePostBody(message, { allowEmpty: true }).error}
+              </p>
+            )}
           </div>
 
           {/* 4. Souvenir Note Color & Action Controls */}
-          <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
             {/* Color Palette */}
             {!postAsAdmin && (
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] font-bold text-gray-500 dark:text-zinc-400">Color:</span>
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">Color:</span>
                 {MUSIC_POST_COLORS.map((c) => (
                   <button
                     key={c.hex}
                     type="button"
                     onClick={() => setSelectedColor(c.hex)}
                     style={{ backgroundColor: c.hex }}
-                    className={`w-6 h-6 rounded-full border border-black/15 transition-all flex items-center justify-center cursor-pointer ${
+                    className={`w-6 h-6 rounded-full border border-[var(--border-hairline)] transition-transform flex items-center justify-center cursor-pointer ${
                       selectedColor === c.hex
-                        ? 'ring-2 ring-black dark:ring-white scale-110 shadow-xs'
-                        : 'opacity-70 hover:opacity-100'
+                        ? 'ring-2 ring-[var(--text-ink)] scale-110'
+                        : 'opacity-75 hover:opacity-100'
                     }`}
                     title={c.name}
                   >
                     {selectedColor === c.hex && (
-                      <Check className={`w-3 h-3 ${c.hex === '#701a31' || c.hex === '#c41e3a' ? 'text-white' : 'text-black'}`} />
+                      <Check className={`w-3 h-3 ${c.hex === '#701a31' || c.hex === '#c41e3a' ? 'text-white' : 'text-[#2c2e2a]'}`} />
                     )}
                   </button>
                 ))}
@@ -639,7 +693,7 @@ export const DedicateSongPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => goBack()}
-                className="px-3.5 py-1.5 text-xs font-bold text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
+                className="btn-pill-ghost px-4 py-2 text-xs cursor-pointer"
               >
                 Cancel
               </button>
@@ -648,7 +702,7 @@ export const DedicateSongPage: React.FC = () => {
                 type="button"
                 onClick={handleSubmit}
                 disabled={isSubmitting || !selectedSong || (!postAsAdmin && (cooldownRemaining > 0 || dailyPostCount >= DAILY_MAX_POSTS))}
-                className="px-5 py-2 bg-black dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-30 disabled:hover:bg-black dark:disabled:hover:bg-white text-white dark:text-black font-black text-xs sm:text-sm transition-all cursor-pointer shadow-xs active:scale-95 flex items-center gap-1.5 rounded-xl"
+                className="btn-pill-grass px-6 py-2 text-xs sm:text-sm disabled:opacity-35 disabled:pointer-events-none cursor-pointer flex items-center gap-1.5"
               >
                 {isSubmitting ? (
                   <>
@@ -671,7 +725,7 @@ export const DedicateSongPage: React.FC = () => {
         {/* ── Live Music Card Preview ────────────────────────────────────────── */}
         <div className="space-y-2 mt-6">
           <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-bold text-gray-500 uppercase flex items-center gap-1.5">
+            <span className="text-xs font-medium text-[var(--text-muted)] uppercase flex items-center gap-1.5">
               <span>Preview</span>
             </span>
           </div>
@@ -680,19 +734,19 @@ export const DedicateSongPage: React.FC = () => {
           <div className="flex justify-center">
             <div
               style={{ backgroundColor: cardBgColor }}
-              className={`w-full max-w-[280px] sm:max-w-[320px] p-4 rounded-2xl border transition-all duration-200 flex flex-col items-center justify-between relative shadow-md ${
-                isDark ? 'border-black/20 text-white' : 'border-[#d1d5dc] text-neutral-900'
+              className={`w-full max-w-[280px] sm:max-w-[320px] p-5 rounded-[20px] border transition-colors duration-200 flex flex-col items-center justify-between relative ${
+                isDark ? 'border-white/20 text-white' : 'border-[var(--border-hairline)] text-[#2c2e2a]'
               }`}
             >
               {/* Top Dedicated To Badge */}
               <div className="w-full flex items-center justify-center min-h-[22px] px-1 mb-2">
                 {dedicatedTo.trim() ? (
-                  <span className="px-2.5 py-0.5 bg-rose-50 text-rose-600 text-[10px] font-black rounded-full truncate max-w-full flex items-center gap-1 border border-rose-200">
+                  <span className="px-2.5 py-0.5 bg-[#701a31]/10 text-[#701a31] text-[10px] font-medium rounded-full truncate max-w-full flex items-center gap-1 border border-[#701a31]/25">
                     <span className="truncate">For: {dedicatedTo.trim()}</span>
                   </span>
                 ) : (
-                  <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full truncate ${
-                    isDark ? 'bg-white/20 text-white' : 'bg-black/5 text-gray-600'
+                  <span className={`px-2 py-0.5 text-[9px] font-medium rounded-full truncate ${
+                    isDark ? 'bg-white/20 text-white' : 'bg-black/5 text-[#2c2e2a]/75'
                   }`}>
                     {currentAuthorDept.replace('College of ', '')}
                   </span>
@@ -702,7 +756,7 @@ export const DedicateSongPage: React.FC = () => {
               {/* Simulated Spinning Vinyl CD Disc */}
               <div className="relative my-2 flex items-center justify-center py-1">
                 <div
-                  className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-gradient-to-tr from-neutral-950 via-neutral-800 to-neutral-900 shadow-xl relative flex items-center justify-center animate-spin"
+                  className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#171815] border border-[#3a3c37] relative flex items-center justify-center animate-spin"
                   style={{ animationDuration: '6s', animationTimingFunction: 'linear' }}
                 >
                   {/* CD Concentric Grooves */}
@@ -710,11 +764,8 @@ export const DedicateSongPage: React.FC = () => {
                   <div className="absolute inset-3.5 rounded-full border border-white/5 pointer-events-none" />
                   <div className="absolute inset-5 rounded-full border border-white/10 pointer-events-none" />
 
-                  {/* Glossy Iridescent CD Sheen */}
-                  <div className="absolute inset-0 rounded-full bg-gradient-to-br from-white/15 via-transparent to-white/10 pointer-events-none" />
-
                   {/* Center Album Art Circular Sticker */}
-                  <div className="w-11 h-11 sm:w-13 sm:h-13 rounded-full overflow-hidden border border-neutral-700/80 shadow-inner relative flex items-center justify-center bg-white shrink-0 z-10">
+                  <div className="w-11 h-11 sm:w-13 sm:h-13 rounded-full overflow-hidden border border-[#3a3c37] relative flex items-center justify-center bg-[#fffdf6] shrink-0 z-10">
                     {selectedSong ? (
                       (() => {
                         const img = selectedSong.image_url ||
@@ -727,45 +778,45 @@ export const DedicateSongPage: React.FC = () => {
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-neutral-100">
-                            <Music className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-500" />
+                          <div className="w-full h-full flex items-center justify-center bg-[#f5f1e4]">
+                            <Music className="w-4 h-4 sm:w-5 sm:h-5 text-[#5b5d59]" />
                           </div>
                         );
                       })()
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-neutral-100">
-                        <Music className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-400" />
+                      <div className="w-full h-full flex items-center justify-center bg-[#f5f1e4]">
+                        <Music className="w-4 h-4 sm:w-5 sm:h-5 text-[#5b5d59]" />
                       </div>
                     )}
                     {/* Center CD Spindle Hole */}
-                    <div className="absolute w-3 h-3 rounded-full bg-[#f4f4f0] border border-neutral-800 shadow-inner z-20" />
+                    <div className="absolute w-3 h-3 rounded-full bg-[#fffdf6] border border-[#3a3c37] z-20" />
                   </div>
                 </div>
               </div>
 
               {/* Song Title and Artist */}
               <div className="w-full flex flex-col items-center text-center mt-2 px-2">
-                <h3 className="text-xs sm:text-sm font-extrabold truncate w-full tracking-tight leading-tight">
+                <h3 className="text-xs sm:text-sm font-medium truncate w-full tracking-tight leading-tight">
                   {selectedSong?.name || 'Pick a song to preview'}
                 </h3>
-                <p className={`text-[10px] sm:text-xs font-semibold truncate w-full mt-0.5 ${
-                  isDark ? 'text-white/80' : 'text-neutral-500'
+                <p className={`text-[10px] sm:text-xs font-normal truncate w-full mt-0.5 ${
+                  isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'
                 }`}>
                   {selectedSong?.artist || 'Artist Name'}
                 </p>
 
                 {/* Optional Message snippet */}
                 {message.trim() && (
-                  <p className={`text-[11px] mt-2 px-2 py-1 rounded-lg line-clamp-2 italic w-full text-center leading-snug ${
-                    isDark ? 'bg-white/15 text-white' : 'bg-black/5 text-gray-700'
+                  <p className={`text-[11px] mt-2 px-2.5 py-1 rounded-[10px] line-clamp-2 italic w-full text-center leading-snug ${
+                    isDark ? 'bg-white/15 text-white' : 'bg-black/5 text-[#2c2e2a]/85'
                   }`}>
                     &ldquo;{message.trim()}&rdquo;
                   </p>
                 )}
 
                 {/* Simulated Footer */}
-                <div className={`mt-2.5 pt-2 border-t w-full flex items-center justify-between text-[10px] font-bold ${
-                  isDark ? 'border-white/15 text-white/70' : 'border-black/10 text-gray-500'
+                <div className={`mt-2.5 pt-2 border-t w-full flex items-center justify-between text-[10px] font-medium ${
+                  isDark ? 'border-white/15 text-white/75' : 'border-black/10 text-[#2c2e2a]/70'
                 }`}>
                   <span className="truncate">by @{currentAuthorAlias}</span>
                   <span className="flex items-center gap-1">

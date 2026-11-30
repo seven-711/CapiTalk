@@ -12,7 +12,7 @@ const DEFAULT_SECRET = 'capitalk_admin_hardened_secret_key_v2_9f83a21e4d7c6b5';
 function getAdminSecret(): string {
   return (
     process.env.ADMIN_SESSION_SECRET ||
-    process.env.SUPABASE_SECRET_KEY ||
+    process.env.FIREBASE_PRIVATE_KEY ||
     DEFAULT_SECRET
   );
 }

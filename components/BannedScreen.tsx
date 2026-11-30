@@ -40,52 +40,49 @@ export const BannedScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#111111] text-white flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden select-none">
-      {/* Background Decorative Pattern */}
-      <div className="absolute inset-0 bg-[radial-gradient(#dc341e_1px,transparent_1px)] [background-size:24px_24px] opacity-15 pointer-events-none" />
-
+    <div className="min-h-screen w-full bg-[#171815] text-[#f7f8f6] flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden select-none">
       {/* Main Alert Card */}
-      <div className="w-full max-w-lg bg-[#1a1a1a] border-4 border-[#dc341e] rounded-2xl p-6 sm:p-8 shadow-[8px_8px_0px_0px_rgba(220,52,30,0.4)] relative z-10 animate-in fade-in zoom-in-95 duration-300">
+      <div className="w-full max-w-lg bg-[#242622] border border-[#ff705d]/40 rounded-[20px] p-6 sm:p-8 relative z-10 animate-in fade-in zoom-in-95 duration-300">
         
         {/* Icon & Status Header */}
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-16 h-16 rounded-full bg-[#dc341e]/20 border-2 border-[#dc341e] flex items-center justify-center mb-4 text-[#dc341e] animate-pulse">
-            <ShieldAlert className="w-9 h-9" />
+          <div className="w-16 h-16 rounded-full bg-[#ff705d]/15 border border-[#ff705d]/40 flex items-center justify-center mb-4 text-[#ff705d]">
+            <ShieldAlert className="w-8 h-8" />
           </div>
 
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 bg-[#dc341e] text-white rounded-full text-xs font-black uppercase tracking-wider mb-2">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 bg-[#ff705d] text-[#2c2e2a] rounded-full text-xs font-medium uppercase tracking-wider mb-2">
             <Lock className="w-3.5 h-3.5" />
             <span>ACCESS CEASED</span>
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-medium text-[#f7f8f6] tracking-tight">
             Account Suspended
           </h1>
-          <p className="text-xs text-gray-400 mt-1 max-w-sm">
+          <p className="text-xs text-[#a5a7a0] mt-1 max-w-sm">
             Your account has been restricted from accessing CapiTalk services due to platform policy enforcement.
           </p>
         </div>
 
         {/* Ban Details Box */}
-        <div className="bg-[#242424] border border-gray-800 rounded-xl p-4 space-y-3 mb-6 font-mono text-xs">
-          <div className="flex justify-between items-center pb-2 border-b border-gray-800">
-            <span className="text-gray-400">User Identity:</span>
-            <span className="font-bold text-red-400 truncate max-w-[200px]">
+        <div className="bg-[#171815] border border-[#3a3c37] rounded-[16px] p-4 space-y-3 mb-6 font-mono text-xs">
+          <div className="flex justify-between items-center pb-2 border-b border-[#3a3c37]">
+            <span className="text-[#a5a7a0]">User Identity:</span>
+            <span className="font-medium text-[#ff705d] truncate max-w-[200px]">
               {currentUser?.username || currentUser?.id || 'Anonymous Student'}
             </span>
           </div>
 
           <div className="flex justify-between items-center">
-            <span className="text-gray-400">Enforcement Reason:</span>
-            <span className="font-bold text-gray-200 text-right">
+            <span className="text-[#a5a7a0]">Enforcement Reason:</span>
+            <span className="font-medium text-[#f7f8f6] text-right">
               {banReason || 'Community Guidelines & Conduct Violation'}
             </span>
           </div>
         </div>
 
         {/* Warning Box */}
-        <div className="p-3.5 bg-red-950/40 border border-red-800/60 rounded-xl flex items-start gap-3 text-xs text-red-200 mb-6">
-          <AlertTriangle className="w-5 h-5 text-[#dc341e] shrink-0 mt-0.5" />
+        <div className="p-3.5 bg-[#ff705d]/10 border border-[#ff705d]/30 rounded-[16px] flex items-start gap-3 text-xs text-[#f7f8f6] mb-6">
+          <AlertTriangle className="w-5 h-5 text-[#ff705d] shrink-0 mt-0.5" />
           <p className="leading-relaxed">
             All matchmaking, chat interactions, freedom wall postings, and admin controls are locked for this device and network address.
           </p>
@@ -94,16 +91,16 @@ export const BannedScreen: React.FC = () => {
         {/* Feedback Alert if present */}
         {feedback && (
           <div
-            className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs font-bold mb-4 animate-in fade-in duration-200 ${
+            className={`p-3 rounded-[16px] border flex items-center gap-2.5 text-xs font-medium mb-4 animate-in fade-in duration-200 ${
               feedback.type === 'success'
-                ? 'bg-emerald-950/60 border-emerald-500 text-emerald-300'
-                : 'bg-red-950/60 border-red-500 text-red-300'
+                ? 'bg-[#8ed462]/15 border-[#8ed462]/40 text-[#8ed462]'
+                : 'bg-[#ff705d]/15 border-[#ff705d]/40 text-[#ff705d]'
             }`}
           >
             {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#8ed462] shrink-0" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-[#ff705d] shrink-0" />
             )}
             <span>{feedback.message}</span>
           </div>
@@ -112,9 +109,10 @@ export const BannedScreen: React.FC = () => {
         {/* Actions */}
         <div className="flex flex-col sm:flex-row gap-3">
           <button
+            type="button"
             onClick={handleRefresh}
             disabled={isChecking}
-            className="flex-1 py-3 px-4 bg-[#dc341e] hover:bg-[#b82a17] disabled:opacity-75 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-2 border-2 border-black shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]"
+            className="flex-1 py-3 px-4 bg-[#ff705d] hover:bg-[#e86250] disabled:opacity-75 text-[#2c2e2a] font-medium text-xs uppercase tracking-wider rounded-full transition-colors flex items-center justify-center gap-2 border border-[#d95340] cursor-pointer"
           >
             {isChecking ? (
               <>
@@ -131,7 +129,7 @@ export const BannedScreen: React.FC = () => {
         </div>
 
         {/* Footer Note */}
-        <p className="text-[11px] text-gray-500 text-center mt-6">
+        <p className="text-[11px] text-[#a5a7a0] text-center mt-6">
           CapiTalk Campus Moderation System
         </p>
       </div>

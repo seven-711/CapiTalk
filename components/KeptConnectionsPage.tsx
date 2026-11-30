@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useChatStore } from '../lib/store/useChatStore';
 import { getAvatarForPseudonym } from '../lib/constants';
-import { supabase, isSupabaseConfigured } from '../lib/supabase/client';
+import { db, isFirebaseConfigured, COLLECTIONS } from '../lib/firebase/client';
+import { collection, doc, limit, onSnapshot, orderBy, query, setDoc, where } from 'firebase/firestore';
 import { AnimatedReactionPicker, AnimatedReactionBadge } from './AnimatedReactionPicker';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import {
@@ -189,16 +190,12 @@ export const KeptConnectionsPage: React.FC = () => {
     acceptPendingRequest,
     declinePendingRequest,
     cancelPendingOutgoingConnection,
-    fetchNotificationsFromSupabase,
+    fetchNotifications,
   } = useChatStore();
 
   useEffect(() => {
-    fetchNotificationsFromSupabase();
-    const interval = setInterval(() => {
-      fetchNotificationsFromSupabase();
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchNotificationsFromSupabase]);
+    fetchNotifications();
+  }, [fetchNotifications]);
 
   const [activeChatOpen, setActiveChatOpen] = useState(false);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
@@ -223,7 +220,6 @@ export const KeptConnectionsPage: React.FC = () => {
   const partnerTypingTimerRef = useRef<NodeJS.Timeout | null>(null);
   const presenceHeartbeatTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastSignalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const supabaseChannelRef = useRef<any>(null);
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
 
   // Deterministic pairwise key between the two users
@@ -345,16 +341,6 @@ export const KeptConnectionsPage: React.FC = () => {
       type: 'dm_reaction',
       payload,
     });
-
-    if (supabaseChannelRef.current) {
-      try {
-        supabaseChannelRef.current.send({
-          type: 'broadcast',
-          event: 'dm_reaction',
-          payload,
-        });
-      } catch {}
-    }
   }, [currentUser, persistMessages]);
 
   // Partner typing watchdog with 3.5s automatic fallback reset
@@ -398,16 +384,6 @@ export const KeptConnectionsPage: React.FC = () => {
       type: 'dm_read_receipt',
       payload: { readerId: currentUser.id, readAt: Date.now() },
     });
-
-    if (supabaseChannelRef.current) {
-      try {
-        supabaseChannelRef.current.send({
-          type: 'broadcast',
-          event: 'dm_read_receipt',
-          payload: { readerId: currentUser.id, readAt: Date.now() },
-        });
-      } catch {}
-    }
   }, [currentUser]);
 
   // Emit presence ping heartbeat
@@ -418,15 +394,6 @@ export const KeptConnectionsPage: React.FC = () => {
       type: 'dm_presence_ping',
       payload,
     });
-    if (supabaseChannelRef.current) {
-      try {
-        supabaseChannelRef.current.send({
-          type: 'broadcast',
-          event: 'dm_presence_ping',
-          payload,
-        });
-      } catch {}
-    }
   }, [currentUser]);
 
   // Emit presence pong response
@@ -437,18 +404,9 @@ export const KeptConnectionsPage: React.FC = () => {
       type: 'dm_presence_pong',
       payload,
     });
-    if (supabaseChannelRef.current) {
-      try {
-        supabaseChannelRef.current.send({
-          type: 'broadcast',
-          event: 'dm_presence_pong',
-          payload,
-        });
-      } catch {}
-    }
   }, [currentUser]);
 
-  // Load existing message history (localStorage + Supabase Database)
+  // Load cached message history immediately from localStorage
   useEffect(() => {
     if (!keptConnection) return;
     try {
@@ -462,57 +420,10 @@ export const KeptConnectionsPage: React.FC = () => {
         }));
       }
       setMessages(localMsgs);
-
-      if (supabase && isSupabaseConfigured) {
-        supabase
-          .from('messages')
-          .select('*')
-          .eq('room_id', 'dm_' + pairKey)
-          .order('created_at', { ascending: true })
-          .limit(100)
-          .then(({ data, error }) => {
-            if (!error && data && data.length > 0) {
-              const dbMsgs: DirectMessage[] = data.map((row: any) => {
-                let parsedMsg: any = {};
-                try {
-                  parsedMsg = typeof row.message === 'string' ? JSON.parse(row.message) : (row.message || {});
-                } catch {
-                  parsedMsg = { text: row.message };
-                }
-                return {
-                  id: row.id,
-                  senderId: row.sender_id,
-                  senderName: row.sender_username || 'Friend',
-                  text: parsedMsg.text || '',
-                  timestamp: parsedMsg.timestamp || new Date(row.created_at).getTime(),
-                  isMe: row.sender_id === currentUser?.id,
-                  read: true,
-                  reply_to: parsedMsg.reply_to,
-                  reactions: parsedMsg.reactions,
-                };
-              });
-
-              setMessages((prev) => {
-                const map = new Map<string, DirectMessage>();
-                prev.forEach((m) => map.set(m.id, m));
-                dbMsgs.forEach((m) => {
-                  if (!map.has(m.id)) {
-                    map.set(m.id, m);
-                  }
-                });
-                const merged = Array.from(map.values()).sort((a, b) => a.timestamp - b.timestamp);
-                try {
-                  localStorage.setItem(storageKey, JSON.stringify(merged));
-                } catch {}
-                return merged;
-              });
-            }
-          });
-      }
     } catch {
       setMessages([]);
     }
-  }, [keptConnection, storageKey, currentUser?.id, pairKey]);
+  }, [keptConnection, storageKey, currentUser?.id]);
 
   // Connect Real-Time Subscriptions (Supabase Realtime + Local BroadcastChannel + Storage Event)
   useEffect(() => {
@@ -626,124 +537,60 @@ export const KeptConnectionsPage: React.FC = () => {
     };
     window.addEventListener('storage', handleStorage);
 
-    // 3. Supabase Realtime Channel for global real-time cross-device messaging & presence
-    if (isSupabaseConfigured && supabase) {
+    // 3. Firestore Real-Time DM Listener (replaces Supabase Realtime & polling)
+    let unsubscribeMessages: (() => void) | null = null;
+    if (isFirebaseConfigured && db) {
       try {
-        const channel = supabase.channel(`capitalk:dm:${pairKey}`, {
-          config: { presence: { key: currentUser.id } },
-        });
-        supabaseChannelRef.current = channel;
-
-        channel
-          .on('broadcast', { event: 'dm_message' }, ({ payload }: { payload: DirectMessage }) => {
-            if (payload && payload.senderId !== currentUser.id) {
-              markPartnerOnline();
-              handlePartnerTyping(false);
-              setMessages((prev) => {
-                if (prev.some((m) => m.id === payload.id)) return prev;
-                const marked = prev.map((m) => (m.isMe ? { ...m, read: true } : m));
-                const updated = [...marked, { ...payload, isMe: false, read: true }];
-                persistMessages(updated);
-                return updated;
-              });
-              sendReadReceipt();
-            }
-          })
-          .on('broadcast', { event: 'dm_read_receipt' }, ({ payload }: { payload: { readerId: string } }) => {
-            if (payload && payload.readerId !== currentUser.id) {
-              markPartnerOnline();
-              setMessages((prev) => {
-                const updated = prev.map((m) => (m.isMe ? { ...m, read: true } : m));
-                persistMessages(updated);
-                return updated;
-              });
-            }
-          })
-          .on('broadcast', { event: 'dm_typing' }, ({ payload }: { payload: { senderId: string; isTyping: boolean } }) => {
-            if (payload && payload.senderId !== currentUser.id) {
-              markPartnerOnline();
-              handlePartnerTyping(Boolean(payload.isTyping));
-            }
-          })
-          .on('broadcast', { event: 'dm_reaction' }, ({ payload }: any) => {
-            if (payload && payload.userId !== currentUser.id) {
-              const { messageId, reactionKey, userId } = payload;
-              markPartnerOnline();
-
-              if (typeof window !== 'undefined') {
-                try {
-                  const audio = new Audio('/audio/sent_msg.webm');
-                  audio.volume = 0.5;
-                  audio.play().catch(() => {});
-                } catch (e) {}
+        const dmQuery = query(
+          collection(db, COLLECTIONS.MESSAGES),
+          where('room_id', '==', 'dm_' + pairKey),
+          orderBy('created_at', 'desc'),
+          limit(50)
+        );
+        unsubscribeMessages = onSnapshot(dmQuery, (snap) => {
+          const dbMsgs: DirectMessage[] = snap.docs
+            .map((d) => {
+              const row: any = d.data();
+              let parsedMsg: any = {};
+              try {
+                parsedMsg = typeof row.message === 'string' ? JSON.parse(row.message) : (row.message || {});
+              } catch {
+                parsedMsg = { text: row.message };
               }
+              return {
+                id: row.id || d.id,
+                senderId: row.sender_id,
+                senderName: row.sender_username || 'Friend',
+                text: parsedMsg.text || '',
+                timestamp: parsedMsg.timestamp || new Date(row.created_at).getTime(),
+                isMe: row.sender_id === currentUser.id,
+                read: true,
+                reply_to: parsedMsg.reply_to,
+                reactions: parsedMsg.reactions || row.reactions,
+              };
+            })
+            .reverse();
 
-              setMessages((prev) => {
-                const updated = prev.map((m) => {
-                  if (m.id !== messageId) return m;
-                  const currentReactions: Record<string, string[]> = { ...(m.reactions || {}) };
-                  const currentUsersForThisKey = currentReactions[reactionKey] || [];
-                  const hasReacted = currentUsersForThisKey.includes(userId);
+          const hasIncomingFromPartner = snap
+            .docChanges()
+            .some((ch) => ch.type === 'added' && ch.doc.data()?.sender_id !== currentUser.id);
+          if (hasIncomingFromPartner) {
+            markPartnerOnline();
+            handlePartnerTyping(false);
+            sendReadReceipt();
+          }
 
-                  Object.keys(currentReactions).forEach((k) => {
-                    currentReactions[k] = (currentReactions[k] || []).filter((id) => id !== userId);
-                    if (currentReactions[k].length === 0) {
-                      delete currentReactions[k];
-                    }
-                  });
-
-                  if (!hasReacted) {
-                    currentReactions[reactionKey] = [...(currentReactions[reactionKey] || []), userId];
-                  }
-
-                  return { ...m, reactions: currentReactions };
-                });
-                persistMessages(updated);
-                return updated;
-              });
-            }
-          })
-          .on('broadcast', { event: 'dm_presence_ping' }, ({ payload }: { payload: { senderId: string } }) => {
-            if (payload && payload.senderId !== currentUser.id) {
-              markPartnerOnline();
-              sendPresencePong();
-            }
-          })
-          .on('broadcast', { event: 'dm_presence_pong' }, ({ payload }: { payload: { senderId: string } }) => {
-            if (payload && payload.senderId !== currentUser.id) {
-              markPartnerOnline();
-            }
-          })
-          .on('broadcast', { event: 'dm_presence_leave' }, ({ payload }: { payload: { senderId: string } }) => {
-            if (payload && payload.senderId !== currentUser.id) {
-              markPartnerOffline();
-            }
-          })
-          .on('presence', { event: 'sync' }, () => {
-            const state = channel.presenceState();
-            const partnerPresent = Object.values(state).some((presences: any) =>
-              presences.some((p: any) => p.userId === keptConnection.user_id || p.username === keptConnection.username)
-            );
-            if (partnerPresent) markPartnerOnline();
-          })
-          .on('presence', { event: 'join' }, ({ newPresences }: any) => {
-            const joined = newPresences.some((p: any) => p.userId === keptConnection.user_id || p.username === keptConnection.username);
-            if (joined) markPartnerOnline();
-          })
-          .on('presence', { event: 'leave' }, ({ leftPresences }: any) => {
-            const left = leftPresences.some((p: any) => p.userId === keptConnection.user_id || p.username === keptConnection.username);
-            if (left) markPartnerOffline();
-          })
-          .subscribe(async (status) => {
-            if (status === 'SUBSCRIBED') {
-              await channel.track({
-                userId: currentUser.id,
-                username: currentUser.username,
-                onlineAt: Date.now(),
-              });
-              sendPresencePing();
-            }
+          setMessages((prev) => {
+            const map = new Map<string, DirectMessage>();
+            prev.forEach((m) => map.set(m.id, m));
+            dbMsgs.forEach((m) => map.set(m.id, m));
+            const merged = Array.from(map.values()).sort((a, b) => a.timestamp - b.timestamp);
+            try {
+              localStorage.setItem(storageKey, JSON.stringify(merged));
+            } catch {}
+            return merged;
           });
+        });
       } catch {}
     }
 
@@ -752,15 +599,6 @@ export const KeptConnectionsPage: React.FC = () => {
         type: 'dm_presence_leave',
         payload: { senderId: currentUser.id },
       });
-      if (supabaseChannelRef.current) {
-        try {
-          supabaseChannelRef.current.send({
-            type: 'broadcast',
-            event: 'dm_presence_leave',
-            payload: { senderId: currentUser.id },
-          });
-        } catch {}
-      }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
 
@@ -776,11 +614,10 @@ export const KeptConnectionsPage: React.FC = () => {
         broadcastChannelRef.current.close();
         broadcastChannelRef.current = null;
       }
-      if (supabaseChannelRef.current && supabase) {
+      if (unsubscribeMessages) {
         try {
-          supabase.removeChannel(supabaseChannelRef.current);
+          unsubscribeMessages();
         } catch {}
-        supabaseChannelRef.current = null;
       }
     };
   }, [keptConnection, currentUser, pairKey, storageKey, persistMessages, sendReadReceipt, sendPresencePing, sendPresencePong, markPartnerOnline, markPartnerOffline, handlePartnerTyping, setHasNewConnectionNotif]);
@@ -797,22 +634,12 @@ export const KeptConnectionsPage: React.FC = () => {
     const val = e.target.value;
     setInputText(val);
 
-    // Broadcast typing indicator
+    // Broadcast typing indicator locally & over WebSocket if connected
     if (currentUser) {
       broadcastChannelRef.current?.postMessage({
         type: 'dm_typing',
         payload: { senderId: currentUser.id, isTyping: val.length > 0 },
       });
-
-      if (supabaseChannelRef.current) {
-        try {
-          supabaseChannelRef.current.send({
-            type: 'broadcast',
-            event: 'dm_typing',
-            payload: { senderId: currentUser.id, isTyping: val.length > 0 },
-          });
-        } catch {}
-      }
 
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       typingTimeoutRef.current = setTimeout(() => {
@@ -820,15 +647,6 @@ export const KeptConnectionsPage: React.FC = () => {
           type: 'dm_typing',
           payload: { senderId: currentUser.id, isTyping: false },
         });
-        if (supabaseChannelRef.current) {
-          try {
-            supabaseChannelRef.current.send({
-              type: 'broadcast',
-              event: 'dm_typing',
-              payload: { senderId: currentUser.id, isTyping: false },
-            });
-          } catch {}
-        }
       }, 1500);
     }
   };
@@ -876,40 +694,24 @@ export const KeptConnectionsPage: React.FC = () => {
       payload: myMessage,
     });
 
-    // 2. Broadcast over Supabase Realtime Channel
-    if (supabaseChannelRef.current) {
-      try {
-        supabaseChannelRef.current.send({
-          type: 'broadcast',
-          event: 'dm_message',
-          payload: myMessage,
-        });
-      } catch {}
+    // 2. Persist to Cloud Firestore Database
+    if (isFirebaseConfigured && db) {
+      setDoc(doc(db, COLLECTIONS.MESSAGES, myMessage.id), {
+        id: myMessage.id,
+        room_id: 'dm_' + pairKey,
+        sender_id: currentUser.id,
+        sender_username: currentUser.username,
+        message: JSON.stringify({
+          text: myMessage.text,
+          timestamp: myMessage.timestamp,
+          reply_to: myMessage.reply_to,
+          reactions: myMessage.reactions,
+        }),
+        created_at: new Date(myMessage.timestamp).toISOString(),
+      }).catch(() => {});
     }
 
-    // 3. Persist to Supabase Database
-    if (isSupabaseConfigured && supabase) {
-      try {
-        supabase
-          .from('messages')
-          .insert({
-            id: myMessage.id,
-            room_id: 'dm_' + pairKey,
-            sender_id: currentUser.id,
-            sender_username: currentUser.username,
-            message: JSON.stringify({
-              text: myMessage.text,
-              timestamp: myMessage.timestamp,
-              reply_to: myMessage.reply_to,
-              reactions: myMessage.reactions,
-            }),
-            created_at: new Date(myMessage.timestamp).toISOString(),
-          })
-          .then(() => {}, () => {});
-      } catch (e) {}
-    }
-
-    // 4. Global notification broadcast so recipient gets notified anywhere in the app
+    // 3. Global notification broadcast so recipient gets notified anywhere in the app
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
       try {
         const globalBc = new BroadcastChannel('capitalk_global_realtime');
@@ -923,22 +725,7 @@ export const KeptConnectionsPage: React.FC = () => {
       } catch {}
     }
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const globalChan = supabase.channel('capitalk_global_announcements_v1');
-        globalChan.send({
-          type: 'broadcast',
-          event: 'global_dm_message',
-          payload: {
-            message: myMessage,
-            recipientId: keptConnection.user_id,
-            senderName: currentUser.username,
-          },
-        });
-      } catch {}
-    }
-
-    // 5. WebSocket real-time broadcast
+    // 4. WebSocket real-time broadcast
     try {
       const ws = (window as any).__capitalk_ws;
       if (ws && ws.readyState === WebSocket.OPEN) {

@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { getWsUrl } from '../realtime/matchmakingEngine';
-import { supabase, isSupabaseConfigured } from '../supabase/client';
 
 /**
- * Hook that provides live online student count across WebSockets, Supabase Realtime Presence,
- * and multi-tab BroadcastChannel mesh.
+ * Hook that provides live online student count across WebSockets
+ * and multi-tab BroadcastChannel / localStorage mesh.
  */
 export function useOnlineCount(): number {
   const [count, setCount] = useState<number>(1);
@@ -16,7 +15,6 @@ export function useOnlineCount(): number {
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let unmounted = false;
-    let channel: any = null;
     let bc: BroadcastChannel | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -52,7 +50,7 @@ export function useOnlineCount(): number {
               activeTabs.delete(id);
             }
           }
-          if (!url && (!isSupabaseConfigured || !supabase)) {
+          if (!url) {
             setCount(Math.max(1, activeTabs.size));
           }
         };
@@ -65,7 +63,7 @@ export function useOnlineCount(): number {
       } catch (e) {}
     }
 
-    // 1. If custom/local WebSocket URL is available
+    // 1. Primary: WebSocket server live connection count
     if (url) {
       function connectWs() {
         try {
@@ -87,27 +85,8 @@ export function useOnlineCount(): number {
         }
       }
       connectWs();
-    } 
-    // 2. If Supabase Realtime is configured
-    else if (isSupabaseConfigured && supabase) {
-      try {
-        channel = supabase.channel('capitalk:lobby_presence');
-        channel
-          .on('presence', { event: 'sync' }, () => {
-            const state = channel.presenceState();
-            const total = Object.keys(state).length;
-            setCount(Math.max(1, total));
-          })
-          .subscribe(async (status: string) => {
-            if (status === 'SUBSCRIBED') {
-              await channel.track({ onlineAt: Date.now() });
-            }
-          });
-      } catch (e) {
-        setCount(Math.max(1, activeTabs.size));
-      }
-    } 
-    // 3. Local mesh fallback count
+    }
+    // 2. Fallback: Local mesh count
     else {
       try {
         const raw = localStorage.getItem('capitalk_shared_queue_v4');
@@ -123,12 +102,6 @@ export function useOnlineCount(): number {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
-      if (channel) {
-        try {
-          channel.untrack();
-          channel.unsubscribe();
-        } catch (e) {}
-      }
       if (bc) {
         try {
           bc.postMessage({ type: 'LEAVE', tabId });

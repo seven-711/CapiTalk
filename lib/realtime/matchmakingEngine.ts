@@ -3,8 +3,9 @@
 import { UserProfile, QueueFilter } from '../types';
 import { BOT_PARTNERS } from '../constants';
 import { roomManager } from './roomManager';
-import { supabase, isSupabaseConfigured } from '../supabase/client';
+import { db, isFirebaseConfigured, COLLECTIONS } from '../firebase/client';
 import { getAdminToken, purgeLegacyAdminKeys } from '../auth/adminAuth';
+import { collection, deleteDoc, doc, limit, onSnapshot, query, setDoc } from 'firebase/firestore';
 
 export interface MatchPayload {
   roomId: string;
@@ -27,7 +28,6 @@ export function getWsUrl(): string | null {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       return `${protocol}//${host}:4000`;
     }
-    // Return null in production (e.g. Vercel) if no external WS server URL is configured
     return null;
   }
   return null;
@@ -42,7 +42,8 @@ class MatchmakingEngine {
   private reconnectTimer: NodeJS.Timeout | null = null;
   private checkInterval: NodeJS.Timeout | null = null;
   private botFallbackTimer: NodeJS.Timeout | null = null;
-  private supabaseChannel: any = null;
+  private firestoreQueueUnsub: (() => void) | null = null;
+  private firestoreMatchUnsub: (() => void) | null = null;
   private isSearching = false;
   private pingInterval: NodeJS.Timeout | null = null;
 
@@ -55,7 +56,6 @@ class MatchmakingEngine {
   public connect(onReady?: () => void) {
     const wsUrl = getWsUrl();
 
-    // If no WebSocket URL available (e.g. Vercel without custom WS server), use Supabase or fallback
     if (!wsUrl) {
       if (onReady) onReady();
       return;
@@ -91,6 +91,9 @@ class MatchmakingEngine {
             ws.send(JSON.stringify({ type: 'PING' }));
           }
         }, 20000);
+        try {
+          require('./roomManager').roomManager.rejoinRoomIfActive();
+        } catch (e) {}
         if (onReady) onReady();
       };
 
@@ -112,8 +115,8 @@ class MatchmakingEngine {
         }, 2000);
       };
 
-      ws.onerror = (err) => {
-        console.warn('[WS] Error, falling back to Supabase/mesh if needed');
+      ws.onerror = () => {
+        console.warn('[WS] Error, falling back to Firestore/mesh if needed');
       };
     } catch (e) {
       console.warn('[WS] Exception connecting', e);
@@ -288,13 +291,7 @@ class MatchmakingEngine {
           try {
             const { useChatStore } = require('../store/useChatStore');
             const { playLoudspeakerChime } = require('../utils/audioChime');
-            const { roomManager } = require('./roomManager');
-            const store = useChatStore.getState();
-
-            // Play authentic 2-tone school PA bell chime
             playLoudspeakerChime();
-
-            // Update active loudspeaker in store
             useChatStore.setState({ activeLoudspeaker: booking });
           } catch (e) {}
         }
@@ -454,34 +451,48 @@ class MatchmakingEngine {
     this.recentPartnerIds = Array.isArray(recentPartnerIds) ? recentPartnerIds : [];
     this.isSearching = true;
 
-    // 1. If Supabase is configured, register searching state in PostgreSQL public.queue table
-    if (isSupabaseConfigured && supabase) {
+    const wsUrl = getWsUrl();
+
+    // 1. Persist searching state in Firestore `queue` collection
+    if (isFirebaseConfigured && db) {
       const dbFilter = ['anyone', 'same', 'different'].includes(filter) ? filter : 'anyone';
+      let blockedUserIds: string[] = [];
       try {
-        supabase
-          .from('queue')
-          .upsert(
-            {
-              user_id: sanitizedUser.id,
-              filter: dbFilter,
-              searching_since: new Date().toISOString(),
-            },
-            { onConflict: 'user_id' }
-          )
-          .then(() => {}, () => {});
+        const storeState = require('../store/useChatStore').useChatStore.getState();
+        blockedUserIds = [...(storeState.blockedUserIds || []), ...(storeState.bannedUserIds || [])];
       } catch (e) {}
 
-      this.initSupabaseQueue(sanitizedUser, filter);
+      setDoc(
+        doc(db, COLLECTIONS.QUEUE, sanitizedUser.id),
+        {
+          id: sanitizedUser.id,
+          user_id: sanitizedUser.id,
+          filter: dbFilter,
+          searching_since: new Date().toISOString(),
+          ...(wsUrl ? {} : {
+            user: sanitizedUser,
+            raw_filter: filter,
+            blocked_user_ids: blockedUserIds,
+            recent_partner_ids: this.recentPartnerIds,
+          }),
+        },
+        { merge: true }
+      ).catch(() => {});
+
+      // Only attach Firestore queue fallback listener if no WebSocket server URL exists
+      if (!wsUrl) {
+        this.initFirestoreQueue(sanitizedUser, filter);
+      }
     }
 
-    // 2. If WebSocket is available
-    if (getWsUrl()) {
+    // 2. Primary real-time WebSocket matchmaking
+    if (wsUrl) {
       this.connect(() => {
         this.sendJoin();
       });
     }
 
-    // 3. Fallback: Shared localStorage mesh & local scanner
+    // 3. Local multi-tab fallback
     this.syncToLocalStorage(sanitizedUser, filter);
     if (this.checkInterval) clearInterval(this.checkInterval);
     this.checkInterval = setInterval(() => {
@@ -490,99 +501,105 @@ class MatchmakingEngine {
       }
     }, 1000);
 
-    // 4. Clear any previous bot fallback timer
     if (this.botFallbackTimer) clearTimeout(this.botFallbackTimer);
   }
 
-  private initSupabaseQueue(user: UserProfile, filter: QueueFilter) {
-    if (!supabase) return;
+  private initFirestoreQueue(user: UserProfile, filter: QueueFilter) {
+    if (!db) return;
+    this.cleanupFirestoreQueue();
+
     try {
-      this.supabaseChannel = supabase.channel('capitalk:lobby', {
-        config: { presence: { key: user.id } },
+      const qRef = query(collection(db, COLLECTIONS.QUEUE), limit(25));
+      this.firestoreQueueUnsub = onSnapshot(qRef, (snap) => {
+        if (!this.isSearching || !db) return;
+        const candidates: {
+          user: UserProfile;
+          filter: QueueFilter;
+          blockedUserIds?: string[];
+          recentPartnerIds?: string[];
+        }[] = [];
+
+        snap.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data?.user && data.user.id !== user.id) {
+            candidates.push({
+              user: data.user,
+              filter: data.raw_filter || data.filter || 'anyone',
+              blockedUserIds: data.blocked_user_ids,
+              recentPartnerIds: data.recent_partner_ids,
+            });
+          }
+        });
+
+        const partner = candidates.find((c) =>
+          this.filterMatches(filter, c.filter, user, c.user, c.blockedUserIds, c.recentPartnerIds)
+        );
+
+        if (partner && user.id < partner.user.id) {
+          const roomId = 'room_' + Math.random().toString(36).substring(2, 9);
+          const matchPayload: MatchPayload = {
+            roomId,
+            userOne: user,
+            userTwo: partner.user,
+          };
+
+          setDoc(doc(db, COLLECTIONS.CHAT_ROOMS, roomId), {
+            id: roomId,
+            user_one: user.id,
+            user_two: partner.user.id,
+            status: 'active',
+            started_at: new Date().toISOString(),
+            ended_at: null,
+          }).catch(() => {});
+
+          deleteDoc(doc(db, COLLECTIONS.QUEUE, user.id)).catch(() => {});
+          deleteDoc(doc(db, COLLECTIONS.QUEUE, partner.user.id)).catch(() => {});
+
+          this.notifyMatchFound(matchPayload);
+        }
       });
 
-      this.supabaseChannel
-        .on('presence', { event: 'sync' }, () => {
-          if (!this.isSearching) return;
-          const presenceState = this.supabaseChannel.presenceState();
-          this.processSupabasePresence(user, filter, presenceState);
-        })
-        .on('broadcast', { event: 'match_created' }, (payload: { payload: MatchPayload }) => {
-          if (
-            payload.payload.userOne.id === user.id ||
-            payload.payload.userTwo.id === user.id
-          ) {
-            this.notifyMatchFound(payload.payload);
-          }
-        })
-        .subscribe(async (status: string) => {
-          if (status === 'SUBSCRIBED') {
-            try {
-              const { blockedUserIds, bannedUserIds } = require('../store/useChatStore').useChatStore.getState();
-              await this.supabaseChannel.track({
-                user,
-                filter,
-                recentPartnerIds: this.recentPartnerIds || [],
-                blockedUserIds: [...(blockedUserIds || []), ...(bannedUserIds || [])],
-                joinedAt: Date.now(),
-              });
-            } catch (e) {
-              await this.supabaseChannel.track({
-                user,
-                filter,
-                recentPartnerIds: this.recentPartnerIds || [],
-                joinedAt: Date.now(),
+      const roomsRef = query(collection(db, COLLECTIONS.CHAT_ROOMS), limit(15));
+      this.firestoreMatchUnsub = onSnapshot(roomsRef, (snap) => {
+        if (!this.isSearching) return;
+        snap.docChanges().forEach((change) => {
+          if (change.type === 'added') {
+            const room = change.doc.data();
+            if (room?.status === 'active' && (room.user_one === user.id || room.user_two === user.id)) {
+              const partnerId = room.user_one === user.id ? room.user_two : room.user_one;
+              this.notifyMatchFound({
+                roomId: room.id,
+                userOne: room.user_one === user.id ? user : { id: partnerId, username: 'Student', department: 'General' as any, status: 'in_chat' },
+                userTwo: room.user_two === user.id ? user : { id: partnerId, username: 'Student', department: 'General' as any, status: 'in_chat' },
               });
             }
           }
         });
+      });
     } catch (e) {
-      console.warn('[Supabase Queue Error]', e);
+      console.warn('[Firestore Queue Error]', e);
     }
   }
 
-  private processSupabasePresence(currentUser: UserProfile, myFilter: QueueFilter, presenceState: Record<string, any[]>) {
-    const candidates: { user: UserProfile; filter: QueueFilter; blockedUserIds?: string[]; recentPartnerIds?: string[] }[] = [];
-    Object.values(presenceState).forEach((presences) => {
-      presences.forEach((p) => {
-        if (p.user && p.user.id !== currentUser.id) {
-          candidates.push({
-            user: p.user,
-            filter: p.filter,
-            blockedUserIds: p.blockedUserIds,
-            recentPartnerIds: p.recentPartnerIds,
-          });
-        }
-      });
-    });
-
-    const partner = candidates.find((c) => this.filterMatches(myFilter, c.filter, currentUser, c.user, c.blockedUserIds, c.recentPartnerIds));
-    if (partner) {
-      const matchPayload: MatchPayload = {
-        roomId: 'room_' + Math.random().toString(36).substring(2, 9),
-        userOne: currentUser,
-        userTwo: partner.user,
-      };
-      if (this.supabaseChannel) {
-        this.supabaseChannel.send({
-          type: 'broadcast',
-          event: 'match_created',
-          payload: matchPayload,
-        });
-      }
-      this.notifyMatchFound(matchPayload);
+  private cleanupFirestoreQueue() {
+    if (this.firestoreQueueUnsub) {
+      try { this.firestoreQueueUnsub(); } catch (e) {}
+      this.firestoreQueueUnsub = null;
+    }
+    if (this.firestoreMatchUnsub) {
+      try { this.firestoreMatchUnsub(); } catch (e) {}
+      this.firestoreMatchUnsub = null;
     }
   }
 
   private filterMatches(
-    myFilter: QueueFilter, 
-    partnerFilter: QueueFilter, 
-    myUser: UserProfile, 
-    partnerUser: UserProfile, 
+    myFilter: QueueFilter,
+    partnerFilter: QueueFilter,
+    myUser: UserProfile,
+    partnerUser: UserProfile,
     partnerBlockedUserIds?: string[],
     partnerRecentPartnerIds?: string[]
   ): boolean {
-    // 1. Anti-Immediate Rematch Cooldown Check (prevents matching the same person immediately after skipping)
     if (this.recentPartnerIds && Array.isArray(this.recentPartnerIds) && this.recentPartnerIds.includes(partnerUser.id)) {
       return false;
     }
@@ -594,12 +611,7 @@ class MatchmakingEngine {
       const { blockedUserIds, bannedUserIds } = require('../store/useChatStore').useChatStore.getState();
       const myBlocked = [...(blockedUserIds || []), ...(bannedUserIds || [])];
 
-      // 2. Did I block them, or are they banned?
-      if (myBlocked.includes(partnerUser.id)) {
-        return false;
-      }
-
-      // 3. Did they block me?
+      if (myBlocked.includes(partnerUser.id)) return false;
       if (partnerBlockedUserIds && Array.isArray(partnerBlockedUserIds) && partnerBlockedUserIds.includes(myUser.id)) {
         return false;
       }
@@ -627,7 +639,6 @@ class MatchmakingEngine {
       const raw = localStorage.getItem(STORAGE_QUEUE_KEY);
       const existing: any[] = raw ? JSON.parse(raw) : [];
       const now = Date.now();
-      // Keep only recent active entries (< 6 seconds)
       const filtered = existing.filter((q) => q.user.id !== user.id && now - (q.lastHeartbeat || q.joinedAt) < 6000);
       filtered.push({
         user,
@@ -653,18 +664,17 @@ class MatchmakingEngine {
 
   private scanLocalStorageQueue(user: UserProfile, filter: QueueFilter) {
     if (typeof window === 'undefined') return;
-    // If WebSocket is active, let the server handle live matchmaking
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      return;
-    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
 
     try {
       const raw = localStorage.getItem(STORAGE_QUEUE_KEY);
       const queueItems: any[] = raw ? JSON.parse(raw) : [];
       const now = Date.now();
-      // Only match against alive entries with heartbeat within last 6 seconds
       const partner = queueItems.find(
-        (q) => q.user.id !== user.id && now - (q.lastHeartbeat || q.joinedAt) < 6000 && this.filterMatches(filter, q.filter, user, q.user, q.blockedUserIds, q.recentPartnerIds)
+        (q) =>
+          q.user.id !== user.id &&
+          now - (q.lastHeartbeat || q.joinedAt) < 6000 &&
+          this.filterMatches(filter, q.filter, user, q.user, q.blockedUserIds, q.recentPartnerIds)
       );
 
       if (partner) {
@@ -676,9 +686,7 @@ class MatchmakingEngine {
         localStorage.setItem(STORAGE_MATCH_KEY, JSON.stringify({ ...matchPayload, t: Date.now() }));
         this.notifyMatchFound(matchPayload);
       }
-    } catch (e) {
-      // ignore
-    }
+    } catch (e) {}
   }
 
   private handleStorageEvent(e: StorageEvent) {
@@ -691,9 +699,7 @@ class MatchmakingEngine {
         ) {
           this.notifyMatchFound(matchPayload);
         }
-      } catch (err) {
-        // ignore
-      }
+      } catch (err) {}
     }
   }
 
@@ -704,30 +710,29 @@ class MatchmakingEngine {
 
     this.removeFromLocalStorage(match.userOne.id);
     this.removeFromLocalStorage(match.userTwo.id);
+    this.cleanupFirestoreQueue();
 
-    // Remove matched users from PostgreSQL public.queue table
-    if (isSupabaseConfigured && supabase) {
-      try {
-        supabase
-          .from('queue')
-          .delete()
-          .in('user_id', [match.userOne.id, match.userTwo.id])
-          .then(() => {}, () => {});
-      } catch (e) {}
+    if (isFirebaseConfigured && db) {
+      deleteDoc(doc(db, COLLECTIONS.QUEUE, match.userOne.id)).catch(() => {});
+      deleteDoc(doc(db, COLLECTIONS.QUEUE, match.userTwo.id)).catch(() => {});
+
+      // Persist chat_rooms doc once (initiator: userOne)
+      if (this.currentUser?.id === match.userOne.id && !match.roomId.startsWith('bot_')) {
+        setDoc(doc(db, COLLECTIONS.CHAT_ROOMS, match.roomId), {
+          id: match.roomId,
+          user_one: match.userOne.id,
+          user_two: match.userTwo.id,
+          status: 'active',
+          started_at: new Date().toISOString(),
+          ended_at: null,
+        }, { merge: true }).catch(() => {});
+      }
     }
 
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem(STORAGE_MATCH_KEY);
       } catch (e) {}
-    }
-
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.untrack();
-        this.supabaseChannel.unsubscribe();
-      } catch (e) {}
-      this.supabaseChannel = null;
     }
 
     this.matchCallbacks.forEach((cb) => cb(match));
@@ -767,27 +772,14 @@ class MatchmakingEngine {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
 
     this.removeFromLocalStorage(userId);
+    this.cleanupFirestoreQueue();
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        supabase
-          .from('queue')
-          .delete()
-          .eq('user_id', userId)
-          .then(() => {}, () => {});
-      } catch (e) {}
+    if (isFirebaseConfigured && db && userId) {
+      deleteDoc(doc(db, COLLECTIONS.QUEUE, userId)).catch(() => {});
     }
 
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'QUEUE_LEAVE', userId }));
-    }
-
-    if (this.supabaseChannel) {
-      try {
-        this.supabaseChannel.untrack();
-        this.supabaseChannel.unsubscribe();
-      } catch (e) {}
-      this.supabaseChannel = null;
     }
   }
 

@@ -1,0 +1,1138 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (CapiTalk - 18 Top-Level Collections)
+    // ===============================================================
+    //
+    // Architectural Notes:
+    // - CapiTalk visitors are anonymous campus users identified by a
+    //   persistent client UUID in localStorage (request.auth may be null).
+    // - Privileged operations (creating/moderating/deleting freedom_posts,
+    //   managing banned_users and device_sessions, reading/resolving reports,
+    //   reading feedback, writing broadcasts/departments) run through
+    //   Next.js API routes using Firebase Admin SDK (which bypasses rules).
+    // - Client writes are strictly schema-validated, type-checked,
+    //   size-bounded, and protected against privilege escalation and
+    //   immutable field tampering.
+    //
+    // 1. Collection: banned_users
+    //    Document ID: user_id or sanitized target identifier
+    //    Fields:
+    //      - user_id: string (required, 1..128)
+    //      - banned_at: timestamp | ISO string (optional)
+    //      - device_id: string (optional, <= 128)
+    //      - ip_address: string (optional, <= 64)
+    //      - username: string (optional, <= 50)
+    //      - username_lower: string (optional, <= 50)
+    //      - reason: string (optional, <= 500)
+    //    Access: Client read (ban listener), Admin SDK write only.
+    //
+    // 2. Collection: device_sessions
+    //    Document ID: device_id
+    //    Fields: id, device_id, ip_address, post_count, risk_score,
+    //            is_banned, last_post_at, created_at, updated_at
+    //    Access: Admin SDK only (allow read, write: if false).
+    //
+    // 3. Collection: freedom_posts
+    //    Document ID: postId
+    //    Fields:
+    //      - id: string (required, immutable, == postId)
+    //      - title: string | null (optional, immutable, <= 240)
+    //      - author_id: string | null (optional, immutable, <= 128)
+    //      - author_alias: string (required, immutable, 1..50)
+    //      - department: string (required, immutable, <= 80)
+    //      - author_avatar: string | null (optional, immutable, <= 500)
+    //      - author_bio: string | null (optional, immutable, <= 200)
+    //      - message: string (required, immutable, <= 12000)
+    //      - color: string (required, 3..65536)
+    //      - likes_count: int (required, 0..50000)
+    //      - liked_by_users: list (required, <= 5000)
+    //      - liked_by_profiles: map | null (optional, <= 5000)
+    //      - comments_count: int | null (optional, 0..50000)
+    //      - is_admin: bool | null (optional, immutable)
+    //      - is_pinned: bool | null (optional, immutable)
+    //      - pinned_at: timestamp | ISO string | null (optional, immutable)
+    //      - status: string | null (optional, immutable, 'pending'|'approved'|'rejected')
+    //      - song_title, song_artist, song_image_url, song_preview_url,
+    //        song_link, song_start_time, song_duration, song_lyrics,
+    //        dedicated_to (optional, immutable)
+    //      - poll_question: string | null (optional, immutable, <= 300)
+    //      - poll_options: list | null (optional, <= 10)
+    //      - image_url: string | null (optional, immutable, <= 2048, no data:)
+    //      - image_type: string | null (optional, immutable, 'image'|'gif')
+    //      - created_at: timestamp | ISO string (required, immutable)
+    //    Access: Client read; create/delete via Admin SDK only; update ONLY
+    //            for likes_count, liked_by_users, liked_by_profiles, color,
+    //            poll_options, comments_count.
+    //
+    // 4. Collection: freedom_comments
+    //    Document ID: commentId
+    //    Fields:
+    //      - id: string (required, immutable, == commentId)
+    //      - post_id: string (required, immutable, 1..128)
+    //      - author_id: string | null (optional, immutable, <= 128)
+    //      - author_alias: string (required, immutable, 1..50)
+    //      - department: string | null (optional, immutable, <= 80)
+    //      - author_avatar: string | null (optional, immutable, <= 500)
+    //      - author_bio: string | null (optional, immutable, <= 200)
+    //      - message: string (required, immutable, 1..4000)
+    //      - reply_to_comment_id: string | null (optional, immutable, <= 128)
+    //      - reply_to_alias: string | null (optional, immutable, <= 50)
+    //      - likes_count: int (optional/0 on create, 0..50000)
+    //      - liked_by_users: list (optional/empty on create, <= 5000)
+    //      - is_admin: bool | null (optional, must be false on client create, immutable)
+    //      - created_at: timestamp | ISO string (required, immutable)
+    //    Access: Client read & create; update ONLY likes_count & liked_by_users;
+    //            delete via Admin SDK.
+    //
+    // 5. Collection: users
+    //    Document ID: userId
+    //    Fields:
+    //      - id: string (required, immutable, == userId)
+    //      - username: string (required, 3..20, non-reserved)
+    //      - username_lower: string | null (optional, 3..20, == username.lower())
+    //      - department: string (required, 1..80)
+    //      - avatar_url: string | null (optional, <= 500, no data:)
+    //      - bio: string | null (optional, <= 80)
+    //      - status: string (required, 'online'|'searching'|'in_chat'|'offline')
+    //      - is_banned: bool | null (must be false/absent on create, immutable)
+    //      - is_admin: bool | null (must be false/absent on create, immutable)
+    //      - skipped_partner_ids: list | null (optional, <= 500)
+    //      - created_at: timestamp | ISO string | null (optional, immutable once set)
+    //      - updated_at: timestamp | ISO string | null (optional)
+    //    Access: Client read, create, update; no client delete.
+    //
+    // 6. Collection: queue
+    //    Document ID: queueId (user_id)
+    //    Fields:
+    //      - id: string | null (optional, immutable, == queueId)
+    //      - user_id: string (required, immutable, == queueId)
+    //      - filter: string (required, 'anyone'|'same'|'different')
+    //      - searching_since: timestamp | ISO string (required)
+    //      - user: map | null (optional UserProfile snapshot for serverless match)
+    //      - raw_filter: string | null (optional, <= 80)
+    //      - blocked_user_ids: list | null (optional, <= 500)
+    //      - recent_partner_ids: list | null (optional, <= 500)
+    //    Access: Client read, create, update, delete.
+    //
+    // 7. Collection: chat_rooms
+    //    Document ID: roomId
+    //    Fields:
+    //      - id: string (required, immutable, == roomId)
+    //      - user_one: string (required, immutable, 1..128)
+    //      - user_two: string (required, immutable, 1..128, != user_one)
+    //      - status: string (required, 'active'|'ended', active->ended only)
+    //      - started_at: timestamp | ISO string (required, immutable)
+    //      - ended_at: timestamp | ISO string | null (optional)
+    //      - ended_by: string | null (optional, <= 128)
+    //      - end_reason: string | null (optional, <= 50)
+    //      - game_signal: map | null (optional, fallback 'GAME' signal on active rooms)
+    //    Access: Client read, create, update; no client delete.
+    //
+    // 8. Collection: messages
+    //    Document ID: messageId
+    //    Fields:
+    //      - id: string (required, immutable, == messageId)
+    //      - room_id: string (required, immutable, 1..128)
+    //      - sender_id: string (required, immutable, 1..128)
+    //      - sender_username: string (required, immutable, 1..50)
+    //      - message: string | null (optional, immutable, <= 12000)
+    //      - image_url: string | null (optional, immutable, null or non-data URL <= 2048)
+    //      - reply_to_id: string | null (optional, immutable, <= 128)
+    //      - reply_to: map | null (optional, immutable)
+    //      - reactions: map | null (optional, <= 20)
+    //      - game_data: map | null (optional, immutable)
+    //      - created_at: timestamp | ISO string (required, immutable)
+    //    Access: Client read, create; update ONLY reactions; no client delete.
+    //
+    // 9. Collection: blocks
+    //    Document ID: blockId
+    //    Fields:
+    //      - id: string | null (optional, == blockId)
+    //      - blocker_id: string (required, 1..128)
+    //      - blocked_id: string (required, 1..128, != blocker_id)
+    //      - created_at: timestamp | ISO string | null (optional)
+    //    Access: Client read, create, delete; no update.
+    //
+    // 10. Collection: reports
+    //     Document ID: reportId
+    //     Fields: id, reporter_id, reporter_username, reported_user_id,
+    //             reported_username, reason, description, status ('pending'),
+    //             target_type, post_id, post_author_alias, post_message,
+    //             admin_remark (must be null/absent), created_at
+    //     Access: Client create only; read/update/delete Admin SDK only.
+    //
+    // 11. Collection: feedback
+    //     Document ID: feedbackId
+    //     Fields: id, user_id, username, category ('bug'|'suggestion'|'ui_ux'|'general'),
+    //             rating (int 1..5), message (1..4000), created_at
+    //     Access: Client create only; read/update/delete Admin SDK only.
+    //
+    // 12. Collection: notifications
+    //     Document ID: notifId
+    //     Fields: id, target_user_id, target_keys (list <= 10), post_id, type,
+    //             actor_alias, actor_username, actor_avatar, actor_department,
+    //             message_snippet, comment_text, admin_remark, read (false on create),
+    //             created_at
+    //     Access: Client read, create, delete; update ONLY read == true.
+    //
+    // 13. Collection: loudspeaker_bookings
+    //     Document ID: bookingId
+    //     Fields: id, user_id, author_alias, department, message (1..500),
+    //             theme_color, song_title, song_artist, song_preview_url,
+    //             scheduled_at, slot_label, duration_seconds (int 5..300),
+    //             status ('scheduled'|'live'|'completed'|'cancelled'),
+    //             reaction_counts ({fire, heart, clap, horn}), created_at
+    //     Access: Client read, create; update ONLY status and reaction_counts;
+    //             no client delete.
+    //
+    // 14. Collection: broadcasts
+    //     Access: Client read only; writes via Admin SDK only.
+    //
+    // 15. Collection: departments
+    //     Access: Client read only; writes via Admin SDK only.
+    //
+    // 16. Collection: midterm_comments
+    //     Document ID: commentId
+    //     Fields: id, post_id, author_id, author, department, avatar_url,
+    //             avatar_color, text (1..2000), likes_count (int 0..50000),
+    //             liked_by_users (list <= 5000), created_at, created_at_tz
+    //     Access: Client read, create, delete; update ONLY likes_count & liked_by_users.
+    //
+    // 17. Collection: midterm_comment_replies
+    //     Document ID: replyId
+    //     Fields: id, comment_id, post_id, author_id, author, department,
+    //             avatar_url, text (1..2000), likes_count (int 0..50000),
+    //             liked_by_users (list <= 5000), created_at, created_at_tz
+    //     Access: Client read, create, delete; update ONLY likes_count & liked_by_users.
+    //
+    // 18. Collection: midterm_reactions
+    //     Document ID: reactionId
+    //     Fields: id, post_id, user_id, user_name,
+    //             reaction_type ('like'|'heart'|'care'|'haha'|'wow'|'sad'),
+    //             created_at, updated_at
+    //     Access: Client read, create, delete; update ONLY reaction_type,
+    //             user_name, updated_at.
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+             (request.resource.data[field] is string &&
+              request.resource.data[field].size() >= minLen &&
+              request.resource.data[field].size() <= maxLen);
+    }
+
+    function isOptionalStringOrNull(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isOptionalBoolOrNull(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() > 0 &&
+             url.size() <= 2048 &&
+             !url.matches('^data:.*') &&
+             (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 320 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() >= 19 &&
+             dateStr.size() <= 40 &&
+             dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?$');
+    }
+
+    function isValidTimestampOrIso(val) {
+      return val is timestamp || isValidDateString(val);
+    }
+
+    function isValidEpochOrIsoOrTimestamp(val) {
+      return isValidTimestampOrIso(val) ||
+             (val is int && val >= 1000000000000 && val <= 9999999999999);
+    }
+
+    function isScopedPath(path) {
+      return path is string && path.matches('^users/' + request.auth.uid + '/.*');
+    }
+
+    function isPositive(field) {
+      return request.resource.data[field] is number && request.resource.data[field] > 0;
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    function isRecent(time) {
+      return time is timestamp &&
+             time > request.time - duration.value(5, 'm') &&
+             time <= request.time;
+    }
+
+    function isValidId(val) {
+      return val is string && val.size() >= 1 && val.size() <= 128;
+    }
+
+    function isValidAvatarOrEmpty(val) {
+      return val == null ||
+             (val is string &&
+              val.size() <= 500 &&
+              !val.matches('^data:.*') &&
+              (val == '' ||
+               val.matches('^/avatars/[a-zA-Z0-9_.-]+$') ||
+               val.matches('^https://.*') ||
+               val.matches('^http://.*')));
+    }
+
+    function isValidMediaUrlOrNull(val) {
+      return val == null ||
+             (val is string &&
+              !val.matches('^data:.*') &&
+              (val == '' || isValidUrl(val)));
+    }
+
+    function isReservedUsername(name) {
+      return name.lower() in [
+        'admin',
+        'administrator',
+        'capitalk',
+        'capitalk_admin',
+        'system',
+        'support',
+        'moderator',
+        'mod',
+        'official',
+        'official_admin',
+        '👑 capitalk admin'
+      ];
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // --- 3. freedom_posts ---
+    function isValidFreedomPostSchema(data, postId) {
+      return hasOnlyAllowedFields([
+               'id', 'title', 'author_id', 'author_alias', 'department',
+               'author_avatar', 'author_bio', 'message', 'color',
+               'likes_count', 'liked_by_users', 'liked_by_profiles',
+               'comments_count', 'is_admin', 'is_pinned', 'pinned_at',
+               'status', 'song_title', 'song_artist', 'song_image_url',
+               'song_preview_url', 'song_link', 'song_start_time',
+               'song_duration', 'song_lyrics', 'dedicated_to',
+               'poll_question', 'poll_options', 'image_url', 'image_type',
+               'created_at'
+             ]) &&
+             hasRequiredFields([
+               'id', 'author_alias', 'department', 'message', 'color',
+               'likes_count', 'liked_by_users', 'created_at'
+             ]) &&
+             isValidId(data.id) &&
+             data.id == postId &&
+             isOptionalStringOrNull(data, 'title', 0, 240) &&
+             isOptionalStringOrNull(data, 'author_id', 0, 128) &&
+             data.author_alias is string && data.author_alias.size() >= 1 && data.author_alias.size() <= 50 &&
+             data.department is string && data.department.size() <= 80 &&
+             (!('author_avatar' in data) || isValidAvatarOrEmpty(data.author_avatar)) &&
+             isOptionalStringOrNull(data, 'author_bio', 0, 200) &&
+             data.message is string && data.message.size() <= 12000 &&
+             data.color is string && data.color.size() >= 3 && data.color.size() <= 65536 &&
+             data.likes_count is int && data.likes_count >= 0 && data.likes_count <= 50000 &&
+             isValidList(data.liked_by_users, 5000) &&
+             (!('liked_by_profiles' in data) || data.liked_by_profiles == null || (data.liked_by_profiles is map && data.liked_by_profiles.size() <= 5000)) &&
+             (!('comments_count' in data) || data.comments_count == null || (data.comments_count is int && data.comments_count >= 0 && data.comments_count <= 50000)) &&
+             isOptionalBoolOrNull(data, 'is_admin') &&
+             isOptionalBoolOrNull(data, 'is_pinned') &&
+             (!('pinned_at' in data) || data.pinned_at == null || isValidTimestampOrIso(data.pinned_at)) &&
+             (!('status' in data) || data.status == null || data.status in ['pending', 'approved', 'rejected']) &&
+             isOptionalStringOrNull(data, 'song_title', 0, 200) &&
+             isOptionalStringOrNull(data, 'song_artist', 0, 200) &&
+             (!('song_image_url' in data) || isValidMediaUrlOrNull(data.song_image_url)) &&
+             (!('song_preview_url' in data) || isValidMediaUrlOrNull(data.song_preview_url)) &&
+             (!('song_link' in data) || isValidMediaUrlOrNull(data.song_link)) &&
+             (!('song_start_time' in data) || data.song_start_time == null || (data.song_start_time is number && data.song_start_time >= 0 && data.song_start_time <= 36000)) &&
+             (!('song_duration' in data) || data.song_duration == null || (data.song_duration is number && data.song_duration >= 0 && data.song_duration <= 36000)) &&
+             isOptionalStringOrNull(data, 'song_lyrics', 0, 12000) &&
+             isOptionalStringOrNull(data, 'dedicated_to', 0, 100) &&
+             isOptionalStringOrNull(data, 'poll_question', 0, 300) &&
+             (!('poll_options' in data) || data.poll_options == null || isValidList(data.poll_options, 10)) &&
+             (!('image_url' in data) || isValidMediaUrlOrNull(data.image_url)) &&
+             (!('image_type' in data) || data.image_type == null || data.image_type in ['image', 'gif']) &&
+             isValidTimestampOrIso(data.created_at);
+    }
+
+    function isValidFreedomPostUpdate(postId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isValidFreedomPostSchema(request.resource.data, postId) &&
+             changed.hasOnly([
+               'likes_count', 'liked_by_users', 'liked_by_profiles',
+               'color', 'poll_options', 'comments_count'
+             ]) &&
+             areImmutableFieldsUnchanged([
+               'id', 'title', 'author_id', 'author_alias', 'department',
+               'author_avatar', 'author_bio', 'message', 'created_at',
+               'is_admin', 'status', 'is_pinned', 'pinned_at',
+               'song_title', 'song_artist', 'song_image_url',
+               'song_preview_url', 'song_link', 'song_start_time',
+               'song_duration', 'song_lyrics', 'dedicated_to',
+               'poll_question', 'image_url', 'image_type'
+             ]) &&
+             (!changed.hasAny(['likes_count', 'liked_by_users']) ||
+              (request.resource.data.likes_count == request.resource.data.liked_by_users.size() &&
+               math.abs(request.resource.data.likes_count - resource.data.get('likes_count', 0)) <= 1)) &&
+             (!changed.hasAny(['comments_count']) ||
+              (request.resource.data.comments_count is int &&
+               math.abs(request.resource.data.comments_count - resource.data.get('comments_count', 0)) <= 1)) &&
+             (!changed.hasAny(['color']) ||
+              resource.data.get('status', 'pending') != 'pending' ||
+              !request.resource.data.color.matches('^[\\s\\S]*\\|\\|approved\\|\\|[\\s\\S]*$'));
+    }
+
+    // --- 4. freedom_comments ---
+    function isValidFreedomCommentSchema(data, commentId) {
+      return hasOnlyAllowedFields([
+               'id', 'post_id', 'author_id', 'author_alias', 'department',
+               'author_avatar', 'author_bio', 'message',
+               'reply_to_comment_id', 'reply_to_alias',
+               'likes_count', 'liked_by_users', 'is_admin', 'created_at'
+             ]) &&
+             hasRequiredFields(['id', 'post_id', 'author_alias', 'message', 'created_at']) &&
+             isValidId(data.id) &&
+             data.id == commentId &&
+             isValidId(data.post_id) &&
+             isOptionalStringOrNull(data, 'author_id', 0, 128) &&
+             data.author_alias is string && data.author_alias.size() >= 1 && data.author_alias.size() <= 50 &&
+             isOptionalStringOrNull(data, 'department', 0, 80) &&
+             (!('author_avatar' in data) || isValidAvatarOrEmpty(data.author_avatar)) &&
+             isOptionalStringOrNull(data, 'author_bio', 0, 200) &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 4000 &&
+             isOptionalStringOrNull(data, 'reply_to_comment_id', 0, 128) &&
+             isOptionalStringOrNull(data, 'reply_to_alias', 0, 50) &&
+             (!('likes_count' in data) || data.likes_count == null || (data.likes_count is int && data.likes_count >= 0 && data.likes_count <= 50000)) &&
+             (!('liked_by_users' in data) || data.liked_by_users == null || isValidList(data.liked_by_users, 5000)) &&
+             isOptionalBoolOrNull(data, 'is_admin') &&
+             isValidTimestampOrIso(data.created_at);
+    }
+
+    function isValidFreedomCommentCreate(commentId) {
+      let data = request.resource.data;
+      return isValidFreedomCommentSchema(data, commentId) &&
+             (!('is_admin' in data) || data.is_admin == false) &&
+             !isReservedUsername(data.author_alias) &&
+             (!('likes_count' in data) || data.likes_count == 0) &&
+             (!('liked_by_users' in data) || (data.liked_by_users is list && data.liked_by_users.size() == 0));
+    }
+
+    function isValidFreedomCommentUpdate(commentId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isValidFreedomCommentSchema(request.resource.data, commentId) &&
+             changed.hasOnly(['likes_count', 'liked_by_users']) &&
+             areImmutableFieldsUnchanged([
+               'id', 'post_id', 'author_id', 'author_alias', 'department',
+               'author_avatar', 'author_bio', 'message',
+               'reply_to_comment_id', 'reply_to_alias', 'is_admin', 'created_at'
+             ]) &&
+             request.resource.data.likes_count is int &&
+             request.resource.data.liked_by_users is list &&
+             request.resource.data.likes_count == request.resource.data.liked_by_users.size() &&
+             math.abs(request.resource.data.likes_count - resource.data.get('likes_count', 0)) <= 1;
+    }
+
+    // --- 5. users ---
+    function isValidUserSchema(data, userId) {
+      return hasOnlyAllowedFields([
+               'id', 'username', 'username_lower', 'department',
+               'avatar_url', 'bio', 'status', 'is_banned', 'is_admin',
+               'skipped_partner_ids', 'created_at', 'updated_at'
+             ]) &&
+             hasRequiredFields(['id', 'username', 'department', 'status']) &&
+             isValidId(data.id) &&
+             data.id == userId &&
+             data.username is string &&
+             data.username.size() >= 3 &&
+             data.username.size() <= 20 &&
+             !isReservedUsername(data.username) &&
+             (!('username_lower' in data) || data.username_lower == null ||
+              (data.username_lower is string &&
+               data.username_lower.size() >= 3 &&
+               data.username_lower.size() <= 20 &&
+               data.username_lower == data.username.lower())) &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+             (!('avatar_url' in data) || isValidAvatarOrEmpty(data.avatar_url)) &&
+             isOptionalStringOrNull(data, 'bio', 0, 80) &&
+             data.status in ['online', 'searching', 'in_chat', 'offline'] &&
+             isOptionalBoolOrNull(data, 'is_banned') &&
+             isOptionalBoolOrNull(data, 'is_admin') &&
+             (!('skipped_partner_ids' in data) || data.skipped_partner_ids == null || isValidList(data.skipped_partner_ids, 500)) &&
+             (!('created_at' in data) || data.created_at == null || isValidTimestampOrIso(data.created_at)) &&
+             (!('updated_at' in data) || data.updated_at == null || isValidTimestampOrIso(data.updated_at));
+    }
+
+    function isValidUserCreate(userId) {
+      let data = request.resource.data;
+      return isValidUserSchema(data, userId) &&
+             (!('is_admin' in data) || data.is_admin == false) &&
+             (!('is_banned' in data) || data.is_banned == false);
+    }
+
+    function isValidUserUpdate(userId) {
+      let wasAdmin = resource.data.get('is_admin', false) == true;
+      let wasBanned = resource.data.get('is_banned', false) == true;
+      return isValidUserSchema(request.resource.data, userId) &&
+             areImmutableFieldsUnchanged(['id']) &&
+             (!('created_at' in resource.data) ||
+              resource.data.created_at == null ||
+              request.resource.data.created_at == resource.data.created_at) &&
+             (wasAdmin
+               ? request.resource.data.get('is_admin', false) == true
+               : (!('is_admin' in request.resource.data) || request.resource.data.is_admin == null || request.resource.data.is_admin == false)) &&
+             (wasBanned
+               ? request.resource.data.get('is_banned', false) == true
+               : (!('is_banned' in request.resource.data) || request.resource.data.is_banned == null || request.resource.data.is_banned == false));
+    }
+
+    // --- 6. queue ---
+    function isValidQueueUserSnapshot(userMap, queueId) {
+      return userMap is map &&
+             isValidMap(userMap, [
+               'id', 'username', 'username_lower', 'department',
+               'avatar_url', 'bio', 'status', 'is_banned', 'is_admin',
+               'skipped_partner_ids', 'created_at', 'updated_at'
+             ]) &&
+             userMap.keys().hasAll(['id', 'username', 'department', 'status']) &&
+             userMap.id is string && userMap.id == queueId &&
+             userMap.username is string && userMap.username.size() >= 1 && userMap.username.size() <= 30 &&
+             isOptionalStringOrNull(userMap, 'username_lower', 0, 30) &&
+             userMap.department is string && userMap.department.size() >= 1 && userMap.department.size() <= 80 &&
+             (!('avatar_url' in userMap) || isValidAvatarOrEmpty(userMap.avatar_url)) &&
+             isOptionalStringOrNull(userMap, 'bio', 0, 80) &&
+             userMap.status in ['online', 'searching', 'in_chat', 'offline'] &&
+             (!('is_banned' in userMap) || userMap.is_banned == null || userMap.is_banned == false) &&
+             (!('is_admin' in userMap) || userMap.is_admin == null || userMap.is_admin is bool) &&
+             (!('skipped_partner_ids' in userMap) || userMap.skipped_partner_ids == null || isValidList(userMap.skipped_partner_ids, 500)) &&
+             (!('created_at' in userMap) || userMap.created_at == null || isValidTimestampOrIso(userMap.created_at)) &&
+             (!('updated_at' in userMap) || userMap.updated_at == null || isValidTimestampOrIso(userMap.updated_at));
+    }
+
+    function isValidQueueSchema(data, queueId) {
+      return hasOnlyAllowedFields([
+               'id', 'user_id', 'filter', 'searching_since',
+               'user', 'raw_filter', 'blocked_user_ids', 'recent_partner_ids'
+             ]) &&
+             hasRequiredFields(['user_id', 'filter', 'searching_since']) &&
+             (!('id' in data) || data.id == null || (isValidId(data.id) && data.id == queueId)) &&
+             isValidId(data.user_id) &&
+             data.user_id == queueId &&
+             data.filter in ['anyone', 'same', 'different'] &&
+             isValidTimestampOrIso(data.searching_since) &&
+             (!('user' in data) || data.user == null || isValidQueueUserSnapshot(data.user, queueId)) &&
+             isOptionalStringOrNull(data, 'raw_filter', 0, 80) &&
+             (!('blocked_user_ids' in data) || data.blocked_user_ids == null || isValidList(data.blocked_user_ids, 500)) &&
+             (!('recent_partner_ids' in data) || data.recent_partner_ids == null || isValidList(data.recent_partner_ids, 500));
+    }
+
+    // --- 7. chat_rooms ---
+    function isValidGameSignal(signal) {
+      return isValidMap(signal, ['type', 'senderId', 't', 'gameData']) &&
+             signal.keys().hasAll(['type', 'senderId', 't', 'gameData']) &&
+             signal.type == 'GAME' &&
+             isValidId(signal.senderId) &&
+             signal.t is number &&
+             signal.gameData is map &&
+             signal.gameData.size() <= 16;
+    }
+
+    function isValidChatRoomSchema(data, roomId) {
+      return hasOnlyAllowedFields([
+               'id', 'user_one', 'user_two', 'status',
+               'started_at', 'ended_at', 'ended_by', 'end_reason', 'game_signal'
+             ]) &&
+             hasRequiredFields(['id', 'user_one', 'user_two', 'status', 'started_at']) &&
+             isValidId(data.id) &&
+             data.id == roomId &&
+             isValidId(data.user_one) &&
+             isValidId(data.user_two) &&
+             data.user_one != data.user_two &&
+             data.status in ['active', 'ended'] &&
+             isValidTimestampOrIso(data.started_at) &&
+             (!('ended_at' in data) || data.ended_at == null || isValidTimestampOrIso(data.ended_at)) &&
+             isOptionalStringOrNull(data, 'ended_by', 0, 128) &&
+             isOptionalStringOrNull(data, 'end_reason', 0, 50) &&
+             (!('game_signal' in data) || data.game_signal == null || isValidGameSignal(data.game_signal));
+    }
+
+    function isValidChatRoomCreate(roomId) {
+      let data = request.resource.data;
+      return isValidChatRoomSchema(data, roomId) &&
+             data.status == 'active' &&
+             (!('ended_at' in data) || data.ended_at == null) &&
+             (!('ended_by' in data) || data.ended_by == null) &&
+             (!('end_reason' in data) || data.end_reason == null) &&
+             (!('game_signal' in data) || data.game_signal == null);
+    }
+
+    function isValidChatRoomUpdate(roomId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isValidChatRoomSchema(request.resource.data, roomId) &&
+             changed.hasOnly(['status', 'ended_at', 'ended_by', 'end_reason', 'game_signal']) &&
+             areImmutableFieldsUnchanged(['id', 'user_one', 'user_two', 'started_at']) &&
+             (request.resource.data.status == resource.data.status ||
+              (resource.data.status == 'active' && request.resource.data.status == 'ended')) &&
+             (!changed.hasAny(['game_signal']) ||
+              (resource.data.status == 'active' && request.resource.data.status == 'active'));
+    }
+
+    // --- 8. messages ---
+    function isValidReplyToMap(reply) {
+      return reply is map &&
+             isValidMap(reply, ['id', 'sender_username', 'message']) &&
+             reply.keys().hasAll(['id', 'sender_username']) &&
+             isValidId(reply.id) &&
+             reply.sender_username is string &&
+             reply.sender_username.size() >= 1 &&
+             reply.sender_username.size() <= 50 &&
+             isOptionalStringOrNull(reply, 'message', 0, 12000);
+    }
+
+    function isValidGameData(gameData) {
+      return isValidMap(gameData, [
+               'game_id', 'game_name', 'game_emoji', 'session_id',
+               'status', 'scores', 'state', 'game_state', 'winner_id'
+             ]) &&
+             gameData.keys().hasAll(['game_id', 'game_name', 'game_emoji', 'session_id', 'status']) &&
+             gameData.game_id is string && gameData.game_id.size() >= 1 && gameData.game_id.size() <= 64 &&
+             gameData.game_name is string && gameData.game_name.size() >= 1 && gameData.game_name.size() <= 120 &&
+             gameData.game_emoji is string && gameData.game_emoji.size() <= 16 &&
+             gameData.session_id is string && gameData.session_id.size() >= 1 && gameData.session_id.size() <= 128 &&
+             gameData.status in ['invited', 'accepted', 'declined', 'completed'] &&
+             (!('scores' in gameData) || gameData.scores == null || (gameData.scores is map && gameData.scores.size() <= 10)) &&
+             (!('state' in gameData) || gameData.state == null || (gameData.state is map && gameData.state.size() <= 30)) &&
+             (!('game_state' in gameData) || gameData.game_state == null || (gameData.game_state is map && gameData.game_state.size() <= 30)) &&
+             isOptionalStringOrNull(gameData, 'winner_id', 0, 128);
+    }
+
+    function isValidMessageSchema(data, messageId) {
+      return hasOnlyAllowedFields([
+               'id', 'room_id', 'sender_id', 'sender_username', 'message',
+               'image_url', 'reply_to_id', 'reply_to', 'reactions', 'game_data',
+               'created_at'
+             ]) &&
+             hasRequiredFields(['id', 'room_id', 'sender_id', 'sender_username', 'created_at']) &&
+             isValidId(data.id) &&
+             data.id == messageId &&
+             isValidId(data.room_id) &&
+             isValidId(data.sender_id) &&
+             data.sender_username is string && data.sender_username.size() >= 1 && data.sender_username.size() <= 50 &&
+             isOptionalStringOrNull(data, 'message', 0, 12000) &&
+             (!('image_url' in data) || data.image_url == null || isValidUrl(data.image_url)) &&
+             isOptionalStringOrNull(data, 'reply_to_id', 0, 128) &&
+             (!('reply_to' in data) || data.reply_to == null || isValidReplyToMap(data.reply_to)) &&
+             (!('reactions' in data) || data.reactions == null || (data.reactions is map && data.reactions.size() <= 20)) &&
+             (!('game_data' in data) || data.game_data == null || isValidGameData(data.game_data)) &&
+             isValidTimestampOrIso(data.created_at);
+    }
+
+    function isValidMessageUpdate(messageId) {
+      return isValidMessageSchema(request.resource.data, messageId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+             areImmutableFieldsUnchanged([
+               'id', 'room_id', 'sender_id', 'sender_username', 'message',
+               'image_url', 'reply_to_id', 'reply_to', 'game_data', 'created_at'
+             ]);
+    }
+
+    // --- 9. blocks ---
+    function isValidBlock(blockId) {
+      let data = request.resource.data;
+      return hasOnlyAllowedFields(['id', 'blocker_id', 'blocked_id', 'created_at']) &&
+             hasRequiredFields(['blocker_id', 'blocked_id']) &&
+             (!('id' in data) || data.id == null || (isValidId(data.id) && data.id == blockId)) &&
+             isValidId(data.blocker_id) &&
+             isValidId(data.blocked_id) &&
+             data.blocker_id != data.blocked_id &&
+             (!('created_at' in data) || data.created_at == null || isValidTimestampOrIso(data.created_at));
+    }
+
+    // --- 10. reports ---
+    function isValidReportCreate(reportId) {
+      let data = request.resource.data;
+      return hasOnlyAllowedFields([
+               'id', 'reporter_id', 'reporter_username', 'reported_user_id',
+               'reported_username', 'reason', 'description', 'status',
+               'target_type', 'post_id', 'post_author_alias', 'post_message',
+               'admin_remark', 'created_at'
+             ]) &&
+             hasRequiredFields(['reporter_id', 'reported_user_id', 'reason', 'status', 'created_at']) &&
+             (!('id' in data) || data.id == null || (isValidId(data.id) && data.id == reportId)) &&
+             isValidId(data.reporter_id) &&
+             isOptionalStringOrNull(data, 'reporter_username', 0, 50) &&
+             isValidId(data.reported_user_id) &&
+             isOptionalStringOrNull(data, 'reported_username', 0, 50) &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 100 &&
+             isOptionalStringOrNull(data, 'description', 0, 2000) &&
+             data.status == 'pending' &&
+             (!('target_type' in data) || data.target_type == null || data.target_type in ['user', 'freedom_post']) &&
+             isOptionalStringOrNull(data, 'post_id', 0, 128) &&
+             isOptionalStringOrNull(data, 'post_author_alias', 0, 50) &&
+             isOptionalStringOrNull(data, 'post_message', 0, 12000) &&
+             (!('admin_remark' in data) || data.admin_remark == null) &&
+             isValidTimestampOrIso(data.created_at);
+    }
+
+    // --- 11. feedback ---
+    function isValidFeedbackCreate(feedbackId) {
+      let data = request.resource.data;
+      return hasOnlyAllowedFields([
+               'id', 'user_id', 'username', 'category', 'rating', 'message', 'created_at'
+             ]) &&
+             hasRequiredFields(['category', 'rating', 'message', 'created_at']) &&
+             (!('id' in data) || data.id == null || (isValidId(data.id) && data.id == feedbackId)) &&
+             isOptionalStringOrNull(data, 'user_id', 0, 128) &&
+             isOptionalStringOrNull(data, 'username', 0, 50) &&
+             data.category in ['bug', 'suggestion', 'ui_ux', 'general'] &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 4000 &&
+             isValidTimestampOrIso(data.created_at);
+    }
+
+    // --- 12. notifications ---
+    function isValidNotificationSchema(data, notifId) {
+      return hasOnlyAllowedFields([
+               'id', 'target_user_id', 'target_keys', 'post_id', 'type',
+               'actor_alias', 'actor_username', 'actor_avatar',
+               'actor_department', 'message_snippet', 'comment_text',
+               'admin_remark', 'read', 'created_at'
+             ]) &&
+             hasRequiredFields(['target_user_id', 'post_id', 'type', 'actor_alias', 'message_snippet', 'read']) &&
+             (!('id' in data) || data.id == null || (isValidId(data.id) && data.id == notifId)) &&
+             isValidId(data.target_user_id) &&
+             (!('target_keys' in data) || data.target_keys == null || isValidList(data.target_keys, 10)) &&
+             isValidId(data.post_id) &&
+             data.type in [
+               'like', 'comment', 'admin_remark', 'friend_add',
+               'friend_remove', 'friend_request', 'friend_request_pending',
+               'friend_accept', 'dm'
+             ] &&
+             data.actor_alias is string && data.actor_alias.size() >= 1 && data.actor_alias.size() <= 50 &&
+             isOptionalStringOrNull(data, 'actor_username', 0, 50) &&
+             (!('actor_avatar' in data) || isValidAvatarOrEmpty(data.actor_avatar)) &&
+             isOptionalStringOrNull(data, 'actor_department', 0, 80) &&
+             data.message_snippet is string && data.message_snippet.size() <= 500 &&
+             isOptionalStringOrNull(data, 'comment_text', 0, 500) &&
+             isOptionalStringOrNull(data, 'admin_remark', 0, 1000) &&
+             data.read is bool &&
+             (!('created_at' in data) || data.created_at == null || isValidTimestampOrIso(data.created_at));
+    }
+
+    function isValidNotificationCreate(notifId) {
+      return isValidNotificationSchema(request.resource.data, notifId) &&
+             request.resource.data.read == false;
+    }
+
+    function isValidNotificationUpdate(notifId) {
+      return isValidNotificationSchema(request.resource.data, notifId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+             areImmutableFieldsUnchanged([
+               'id', 'target_user_id', 'target_keys', 'post_id', 'type',
+               'actor_alias', 'actor_username', 'actor_avatar',
+               'actor_department', 'message_snippet', 'comment_text',
+               'admin_remark', 'created_at'
+             ]) &&
+             request.resource.data.read == true;
+    }
+
+    // --- 13. loudspeaker_bookings ---
+    function isValidLoudspeakerReactionCounts(counts) {
+      return counts is map &&
+             isValidMap(counts, ['fire', 'heart', 'clap', 'horn']) &&
+             (!('fire' in counts) || (counts.fire is int && counts.fire >= 0 && counts.fire <= 100000)) &&
+             (!('heart' in counts) || (counts.heart is int && counts.heart >= 0 && counts.heart <= 100000)) &&
+             (!('clap' in counts) || (counts.clap is int && counts.clap >= 0 && counts.clap <= 100000)) &&
+             (!('horn' in counts) || (counts.horn is int && counts.horn >= 0 && counts.horn <= 100000));
+    }
+
+    function isValidLoudspeakerSchema(data, bookingId) {
+      return hasOnlyAllowedFields([
+               'id', 'user_id', 'author_alias', 'department', 'message',
+               'theme_color', 'song_title', 'song_artist', 'song_preview_url',
+               'scheduled_at', 'slot_label', 'duration_seconds', 'status',
+               'reaction_counts', 'created_at'
+             ]) &&
+             hasRequiredFields([
+               'id', 'user_id', 'author_alias', 'department', 'message',
+               'scheduled_at', 'duration_seconds', 'status', 'reaction_counts', 'created_at'
+             ]) &&
+             isValidId(data.id) &&
+             data.id == bookingId &&
+             isValidId(data.user_id) &&
+             data.author_alias is string && data.author_alias.size() >= 1 && data.author_alias.size() <= 50 &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+             isOptionalStringOrNull(data, 'theme_color', 0, 30) &&
+             isOptionalStringOrNull(data, 'song_title', 0, 120) &&
+             isOptionalStringOrNull(data, 'song_artist', 0, 120) &&
+             (!('song_preview_url' in data) || isValidMediaUrlOrNull(data.song_preview_url)) &&
+             data.scheduled_at is string && data.scheduled_at.size() >= 1 && data.scheduled_at.size() <= 40 &&
+             (data.scheduled_at == 'instant' || isValidDateString(data.scheduled_at)) &&
+             isOptionalStringOrNull(data, 'slot_label', 0, 80) &&
+             data.duration_seconds is int && data.duration_seconds >= 5 && data.duration_seconds <= 300 &&
+             data.status in ['scheduled', 'live', 'completed', 'cancelled'] &&
+             isValidLoudspeakerReactionCounts(data.reaction_counts) &&
+             isValidTimestampOrIso(data.created_at);
+    }
+
+    function isValidLoudspeakerCreate(bookingId) {
+      let data = request.resource.data;
+      return isValidLoudspeakerSchema(data, bookingId) &&
+             data.status in ['scheduled', 'live'] &&
+             data.reaction_counts.get('fire', 0) == 0 &&
+             data.reaction_counts.get('heart', 0) == 0 &&
+             data.reaction_counts.get('clap', 0) == 0 &&
+             data.reaction_counts.get('horn', 0) == 0;
+    }
+
+    function isValidLoudspeakerUpdate(bookingId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let prevCounts = resource.data.get('reaction_counts', {});
+      let nextCounts = request.resource.data.reaction_counts;
+      return isValidLoudspeakerSchema(request.resource.data, bookingId) &&
+             changed.hasOnly(['status', 'reaction_counts']) &&
+             areImmutableFieldsUnchanged([
+               'id', 'user_id', 'author_alias', 'department', 'message',
+               'theme_color', 'song_title', 'song_artist', 'song_preview_url',
+               'scheduled_at', 'slot_label', 'duration_seconds', 'created_at'
+             ]) &&
+             (request.resource.data.status == resource.data.status ||
+              (resource.data.status == 'scheduled' && request.resource.data.status in ['live', 'completed', 'cancelled']) ||
+              (resource.data.status == 'live' && request.resource.data.status in ['completed', 'cancelled'])) &&
+             nextCounts.get('fire', 0) >= prevCounts.get('fire', 0) &&
+             nextCounts.get('fire', 0) <= prevCounts.get('fire', 0) + 1 &&
+             nextCounts.get('heart', 0) >= prevCounts.get('heart', 0) &&
+             nextCounts.get('heart', 0) <= prevCounts.get('heart', 0) + 1 &&
+             nextCounts.get('clap', 0) >= prevCounts.get('clap', 0) &&
+             nextCounts.get('clap', 0) <= prevCounts.get('clap', 0) + 1 &&
+             nextCounts.get('horn', 0) >= prevCounts.get('horn', 0) &&
+             nextCounts.get('horn', 0) <= prevCounts.get('horn', 0) + 1;
+    }
+
+    // --- 16. midterm_comments ---
+    function isValidMidtermCommentSchema(data, commentId) {
+      return hasOnlyAllowedFields([
+               'id', 'post_id', 'author_id', 'author', 'department',
+               'avatar_url', 'avatar_color', 'text',
+               'likes_count', 'liked_by_users', 'created_at', 'created_at_tz'
+             ]) &&
+             hasRequiredFields(['id', 'post_id', 'author', 'department', 'text', 'created_at']) &&
+             isValidId(data.id) &&
+             data.id == commentId &&
+             isValidId(data.post_id) &&
+             isOptionalStringOrNull(data, 'author_id', 0, 128) &&
+             data.author is string && data.author.size() >= 1 && data.author.size() <= 50 &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+             (!('avatar_url' in data) || isValidAvatarOrEmpty(data.avatar_url)) &&
+             isOptionalStringOrNull(data, 'avatar_color', 0, 30) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             (!('likes_count' in data) || (data.likes_count is int && data.likes_count >= 0 && data.likes_count <= 50000)) &&
+             (!('liked_by_users' in data) || isValidList(data.liked_by_users, 5000)) &&
+             isValidEpochOrIsoOrTimestamp(data.created_at) &&
+             (!('created_at_tz' in data) || data.created_at_tz == null || isValidTimestampOrIso(data.created_at_tz));
+    }
+
+    function isValidMidtermCommentCreate(commentId) {
+      let data = request.resource.data;
+      return isValidMidtermCommentSchema(data, commentId) &&
+             (!('likes_count' in data) || data.likes_count == 0) &&
+             (!('liked_by_users' in data) || (data.liked_by_users is list && data.liked_by_users.size() == 0));
+    }
+
+    function isValidMidtermCommentUpdate(commentId) {
+      return isValidMidtermCommentSchema(request.resource.data, commentId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes_count', 'liked_by_users']) &&
+             areImmutableFieldsUnchanged([
+               'id', 'post_id', 'author_id', 'author', 'department',
+               'avatar_url', 'avatar_color', 'text', 'created_at', 'created_at_tz'
+             ]) &&
+             request.resource.data.likes_count is int &&
+             request.resource.data.liked_by_users is list &&
+             math.abs(request.resource.data.likes_count - resource.data.get('likes_count', 0)) <= 1;
+    }
+
+    // --- 17. midterm_comment_replies ---
+    function isValidMidtermReplySchema(data, replyId) {
+      return hasOnlyAllowedFields([
+               'id', 'comment_id', 'post_id', 'author_id', 'author',
+               'department', 'avatar_url', 'text',
+               'likes_count', 'liked_by_users', 'created_at', 'created_at_tz'
+             ]) &&
+             hasRequiredFields(['id', 'comment_id', 'author', 'department', 'text', 'created_at']) &&
+             isValidId(data.id) &&
+             data.id == replyId &&
+             isValidId(data.comment_id) &&
+             isOptionalStringOrNull(data, 'post_id', 0, 128) &&
+             isOptionalStringOrNull(data, 'author_id', 0, 128) &&
+             data.author is string && data.author.size() >= 1 && data.author.size() <= 50 &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+             (!('avatar_url' in data) || isValidAvatarOrEmpty(data.avatar_url)) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             (!('likes_count' in data) || (data.likes_count is int && data.likes_count >= 0 && data.likes_count <= 50000)) &&
+             (!('liked_by_users' in data) || isValidList(data.liked_by_users, 5000)) &&
+             isValidEpochOrIsoOrTimestamp(data.created_at) &&
+             (!('created_at_tz' in data) || data.created_at_tz == null || isValidTimestampOrIso(data.created_at_tz));
+    }
+
+    function isValidMidtermReplyCreate(replyId) {
+      let data = request.resource.data;
+      return isValidMidtermReplySchema(data, replyId) &&
+             (!('likes_count' in data) || data.likes_count == 0) &&
+             (!('liked_by_users' in data) || (data.liked_by_users is list && data.liked_by_users.size() == 0));
+    }
+
+    function isValidMidtermReplyUpdate(replyId) {
+      return isValidMidtermReplySchema(request.resource.data, replyId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes_count', 'liked_by_users']) &&
+             areImmutableFieldsUnchanged([
+               'id', 'comment_id', 'post_id', 'author_id', 'author',
+               'department', 'avatar_url', 'text', 'created_at', 'created_at_tz'
+             ]) &&
+             request.resource.data.likes_count is int &&
+             request.resource.data.liked_by_users is list &&
+             math.abs(request.resource.data.likes_count - resource.data.get('likes_count', 0)) <= 1;
+    }
+
+    // --- 18. midterm_reactions ---
+    function isValidMidtermReactionSchema(data, reactionId) {
+      return hasOnlyAllowedFields([
+               'id', 'post_id', 'user_id', 'user_name',
+               'reaction_type', 'created_at', 'updated_at'
+             ]) &&
+             hasRequiredFields(['post_id', 'user_id', 'reaction_type', 'updated_at']) &&
+             (!('id' in data) || data.id == null || (isValidId(data.id) && data.id == reactionId)) &&
+             isValidId(data.post_id) &&
+             isValidId(data.user_id) &&
+             isOptionalStringOrNull(data, 'user_name', 0, 50) &&
+             data.reaction_type in ['like', 'heart', 'care', 'haha', 'wow', 'sad'] &&
+             (!('created_at' in data) || data.created_at == null || isValidTimestampOrIso(data.created_at)) &&
+             isValidTimestampOrIso(data.updated_at);
+    }
+
+    function isValidMidtermReactionUpdate(reactionId) {
+      return isValidMidtermReactionSchema(request.resource.data, reactionId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'reaction_type', 'user_name', 'updated_at'
+             ]) &&
+             areImmutableFieldsUnchanged(['id', 'post_id', 'user_id', 'created_at']);
+    }
+
+    // ===============================================================
+    // Collection Rules (All 18 Collections)
+    // ===============================================================
+
+    // 1. Banned Users (Client real-time ban listener read; Admin SDK write only)
+    match /banned_users/{banId} {
+      allow read: if true;
+      allow create, update, delete: if false;
+    }
+
+    // 2. Device Sessions (Server-only anti-bot & rate-limit tracking via Admin SDK)
+    match /device_sessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    // 3. Freedom Posts (Public read; create/delete/moderation via Admin SDK; reaction/poll/count updates only)
+    match /freedom_posts/{postId} {
+      allow read: if true;
+      allow create: if false;
+      allow update: if isValidFreedomPostUpdate(postId);
+      allow delete: if false;
+    }
+
+    // 4. Freedom Comments (Public read & validated create; like updates only; delete via Admin SDK)
+    match /freedom_comments/{commentId} {
+      allow read: if true;
+      allow create: if isValidFreedomCommentCreate(commentId);
+      allow update: if isValidFreedomCommentUpdate(commentId);
+      allow delete: if false;
+    }
+
+    // 5. Users (Public profile/username check read; validated create/update with privilege lockdown)
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isValidUserCreate(userId);
+      allow update: if isValidUserUpdate(userId);
+      allow delete: if false;
+    }
+
+    // 6. Queue (Matchmaking queue entries)
+    match /queue/{queueId} {
+      allow read: if true;
+      allow create: if isValidQueueSchema(request.resource.data, queueId);
+      allow update: if isValidQueueSchema(request.resource.data, queueId) &&
+                       request.resource.data.user_id == resource.data.user_id &&
+                       (!('id' in resource.data) || resource.data.id == null || request.resource.data.id == resource.data.id);
+      allow delete: if true;
+    }
+
+    // 7. Chat Rooms (Active/ended 1-on-1 chat rooms)
+    match /chat_rooms/{roomId} {
+      allow read: if true;
+      allow create: if isValidChatRoomCreate(roomId);
+      allow update: if isValidChatRoomUpdate(roomId);
+      allow delete: if false;
+    }
+
+    // 8. Messages (Chatroom & DM messages; base64 data:image disallowed; reaction updates only)
+    match /messages/{messageId} {
+      allow read: if true;
+      allow create: if isValidMessageSchema(request.resource.data, messageId);
+      allow update: if isValidMessageUpdate(messageId);
+      allow delete: if false;
+    }
+
+    // 9. Blocks (User block pairs)
+    match /blocks/{blockId} {
+      allow read: if true;
+      allow create: if isValidBlock(blockId);
+      allow update: if false;
+      allow delete: if true;
+    }
+
+    // 10. Reports (Public submission with status == 'pending'; read/resolve Admin SDK only)
+    match /reports/{reportId} {
+      allow read: if false;
+      allow create: if isValidReportCreate(reportId);
+      allow update, delete: if false;
+    }
+
+    // 11. Feedback (Public submission; read/manage Admin SDK only)
+    match /feedback/{feedbackId} {
+      allow read: if false;
+      allow create: if isValidFeedbackCreate(feedbackId);
+      allow update, delete: if false;
+    }
+
+    // 12. Notifications (Wall/friend notifications; update restricted to marking read == true)
+    match /notifications/{notifId} {
+      allow read: if true;
+      allow create: if isValidNotificationCreate(notifId);
+      allow update: if isValidNotificationUpdate(notifId);
+      allow delete: if true;
+    }
+
+    // 13. Loudspeaker Bookings (Campus Megaphone schedule; update status/reaction_counts only)
+    match /loudspeaker_bookings/{bookingId} {
+      allow read: if true;
+      allow create: if isValidLoudspeakerCreate(bookingId);
+      allow update: if isValidLoudspeakerUpdate(bookingId);
+      allow delete: if false;
+    }
+
+    // 14. Broadcasts (Read-only from client; Admin SDK writes only)
+    match /broadcasts/{broadcastId} {
+      allow read: if true;
+      allow create, update, delete: if false;
+    }
+
+    // 15. Departments (Read-only from client; Admin SDK writes only)
+    match /departments/{departmentId} {
+      allow read: if true;
+      allow create, update, delete: if false;
+    }
+
+    // 16. Midterm Comments
+    match /midterm_comments/{commentId} {
+      allow read: if true;
+      allow create: if isValidMidtermCommentCreate(commentId);
+      allow update: if isValidMidtermCommentUpdate(commentId);
+      allow delete: if true;
+    }
+
+    // 17. Midterm Comment Replies
+    match /midterm_comment_replies/{replyId} {
+      allow read: if true;
+      allow create: if isValidMidtermReplyCreate(replyId);
+      allow update: if isValidMidtermReplyUpdate(replyId);
+      allow delete: if true;
+    }
+
+    // 18. Midterm Reactions
+    match /midterm_reactions/{reactionId} {
+      allow read: if true;
+      allow create: if isValidMidtermReactionSchema(request.resource.data, reactionId);
+      allow update: if isValidMidtermReactionUpdate(reactionId);
+      allow delete: if true;
+    }
+
+    // ===============================================================
+    // Default Deny Rule (All other collections and subcollections)
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

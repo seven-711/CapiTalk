@@ -277,6 +277,17 @@ wss.on('connection', (ws) => {
       }
     }
 
+    else if (type === 'GAME') {
+      const { roomId, gameData } = msg;
+      const roomInfo = rooms.get(clientUserId);
+      if (roomInfo && roomInfo.roomId === roomId) {
+        broadcastToRoom(roomId, clientUserId, {
+          type: 'GAME',
+          gameData,
+        });
+      }
+    }
+
     else if (type === 'LOUDSPEAKER_EVENT') {
       const { roomId, action, booking, emoji } = msg;
       const roomInfo = rooms.get(clientUserId);
