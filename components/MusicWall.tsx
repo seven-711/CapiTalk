@@ -691,12 +691,12 @@ export const MusicWall: React.FC = () => {
     return true;
   }, []);
 
-  // Filter ONLY posts that have a song title
+  // Filter ONLY approved posts that have a song title
   const filteredPosts = (freedomPosts || [])
     .filter((post) => {
       if (!post.song_title) return false;
-      if (post.status === 'pending') {
-        return isAdminUser || post.author_id === currentUserId;
+      if (post.status === 'pending' || post.status === 'rejected') {
+        return false;
       }
       return true;
     })

@@ -879,18 +879,18 @@ export const FreedomWall: React.FC = () => {
 
       const isMyPost = checkIsMyPost(post);
 
-      // Pending Notes tab filter
+      // Pending Notes tab filter (admin review queue)
       if (activeTab === 'pending') {
-        if (post.status !== 'pending') return false;
+        if (!isAdminUser || post.status !== 'pending') return false;
+      } else if (activeTab === 'my_notes') {
+        // Author's own notes (pending or approved, never rejected)
+        if (!isMyPost || post.status === 'rejected') return false;
       } else {
-        // In other tabs: pending notes are only visible to their author or admins
-        if (post.status === 'pending' && !isMyPost && !isAdminUser) {
+        // Public feeds (Latest / Trending): hide pending & rejected notes until approved
+        if (post.status === 'pending' || post.status === 'rejected') {
           return false;
         }
       }
-
-      // My Notes tab filter
-      if (activeTab === 'my_notes' && !isMyPost) return false;
 
       const matchDept = departmentFilter === 'all' || post.department === departmentFilter;
       const matchQuery =
