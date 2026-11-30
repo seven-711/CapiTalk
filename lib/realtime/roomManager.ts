@@ -2,7 +2,7 @@
 
 import { ChatMessage, UserProfile } from '../types';
 import { db, isFirebaseConfigured, COLLECTIONS } from '../firebase/client';
-import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 
 export type MessageCallback = (message: ChatMessage) => void;
 export type TypingCallback = (isTyping: boolean) => void;
@@ -12,6 +12,22 @@ export type StatusCallback = (status: 'online' | 'idle' | 'offline') => void;
 
 const MSG_STORAGE_PREFIX = 'capitalk_msgs_v4_';
 const SIGNAL_STORAGE_PREFIX = 'capitalk_signal_v4_';
+
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
 
 class RoomManager {
   private currentRoomId: string | null = null;
@@ -85,7 +101,7 @@ class RoomManager {
     if (ws && ws.readyState === WebSocket.OPEN) return;
 
     const now = Date.now();
-    if (!force && this.lastSyncedUserStatus === dbStatus && now - this.lastUserStatusSyncAt < 6000) {
+    if (!force && this.lastSyncedUserStatus === dbStatus && now - this.lastUserStatusSyncAt < 25000) {
       return;
     }
     this.lastSyncedUserStatus = dbStatus;
@@ -199,45 +215,81 @@ class RoomManager {
       this.rejoinRoomIfActive();
     }
 
-    // 5. Firestore persistence hydration (and real-time fallback ONLY if WebSocket is unavailable)
+    // 5. Always subscribe to Firestore room/messages when configured so WS/Firestore split or reconnects never drop messages
     if (isFirebaseConfigured && db && !roomId.startsWith('bot_')) {
       try {
+        const toChatMessage = (docId: string, row: any): ChatMessage => ({
+          id: row.id || docId,
+          room_id: row.room_id,
+          sender_id: row.sender_id,
+          sender_username: row.sender_username,
+          message: row.message,
+          image_url: row.image_url || undefined,
+          reply_to: row.reply_to || undefined,
+          reactions: row.reactions || undefined,
+          game_data: row.game_data || undefined,
+          created_at: row.created_at,
+        });
+
+        const handleMessageSnapshot = (docs: any[]) => {
+          const ordered = docs
+            .map((d) => toChatMessage(d.id, d.data()))
+            .sort((a, b) => (Date.parse(a.created_at || '') || 0) - (Date.parse(b.created_at || '') || 0));
+
+          for (const msg of ordered) {
+            if (msg.sender_id !== user.id) {
+              this.markPartnerAcked();
+            }
+            this.persistMessageLocally(msg);
+            this.dispatchMessage(msg);
+          }
+        };
+
+        const attachFallbackMsgsListener = () => {
+          if (!db || this.currentRoomId !== roomId) return;
+          if (this.firestoreMsgsUnsub) {
+            try { this.firestoreMsgsUnsub(); } catch {}
+            this.firestoreMsgsUnsub = null;
+          }
+          const fallbackQuery = query(
+            collection(db, COLLECTIONS.MESSAGES),
+            where('room_id', '==', roomId),
+            limit(200)
+          );
+          this.firestoreMsgsUnsub = onSnapshot(
+            fallbackQuery,
+            (snap) => {
+              handleMessageSnapshot(snap.docs);
+            },
+            (err) => {
+              console.warn('[RoomManager] Firestore fallback messages listener error:', err?.message || err);
+            }
+          );
+        };
+
         const msgsQuery = query(
           collection(db, COLLECTIONS.MESSAGES),
           where('room_id', '==', roomId),
-          orderBy('created_at', 'asc'),
+          orderBy('created_at', 'desc'),
           limit(100)
         );
 
-        if (!hasOpenWs) {
-          this.syncOwnUserStatus('in_chat', true);
+        this.firestoreMsgsUnsub = onSnapshot(
+          msgsQuery,
+          (snap) => {
+            handleMessageSnapshot(snap.docs);
+          },
+          (err: any) => {
+            console.warn('[RoomManager] Firestore messages listener error, switching to index-free fallback:', err?.message || err);
+            if (err?.code === 'failed-precondition') {
+              attachFallbackMsgsListener();
+            }
+          }
+        );
 
-          this.firestoreMsgsUnsub = onSnapshot(msgsQuery, (snap) => {
-            snap.docChanges().forEach((change) => {
-              if (change.type === 'added' || change.type === 'modified') {
-                const row = change.doc.data();
-                const msg: ChatMessage = {
-                  id: row.id || change.doc.id,
-                  room_id: row.room_id,
-                  sender_id: row.sender_id,
-                  sender_username: row.sender_username,
-                  message: row.message,
-                  image_url: row.image_url || undefined,
-                  reply_to: row.reply_to || undefined,
-                  reactions: row.reactions || undefined,
-                  game_data: row.game_data || undefined,
-                  created_at: row.created_at,
-                };
-                if (msg.sender_id !== user.id) {
-                  this.markPartnerAcked();
-                  this.persistMessageLocally(msg);
-                  this.dispatchMessage(msg);
-                }
-              }
-            });
-          });
-
-          this.firestoreRoomUnsub = onSnapshot(doc(db, COLLECTIONS.CHAT_ROOMS, roomId), (snap) => {
+        this.firestoreRoomUnsub = onSnapshot(
+          doc(db, COLLECTIONS.CHAT_ROOMS, roomId),
+          (snap) => {
             if (!snap.exists()) return;
             const roomData = snap.data();
             if (roomData?.status === 'ended' && roomData?.ended_by !== user.id) {
@@ -256,7 +308,12 @@ class RoomManager {
               this.lastHandledFsGameT = gs.t;
               this.gameCallbacks.forEach((cb) => cb(gs.gameData));
             }
-          });
+          },
+          () => {}
+        );
+
+        if (!hasOpenWs) {
+          this.syncOwnUserStatus('in_chat', true);
 
           // Cross-device partner alive status via Firestore `users/{partnerId}`
           if (this.currentPartnerId) {
@@ -274,7 +331,7 @@ class RoomManager {
                 const changedSinceAttach = prevUpdatedMs !== null && updatedMs !== prevUpdatedMs;
                 prevUpdatedMs = updatedMs;
 
-                const isRecentByWallClock = updatedMs > 0 && Math.abs(Date.now() - updatedMs) <= 22000;
+                const isRecentByWallClock = updatedMs > 0 && Math.abs(Date.now() - updatedMs) <= 55000;
                 if (!changedSinceAttach && !isRecentByWallClock) return;
 
                 if (data?.status === 'offline') {
@@ -290,7 +347,8 @@ class RoomManager {
                   const isStillEntering = Date.now() - this.roomJoinedAt < 10000;
                   this.statusCallbacks.forEach((cb) => cb(isStillEntering ? 'online' : 'idle'));
                 }
-              }
+              },
+              () => {}
             );
           }
 
@@ -303,29 +361,6 @@ class RoomManager {
               }
             }, 18000);
           }
-        } else {
-          // One-time fetch on room mount/reload to restore cross-session history
-          getDocs(msgsQuery)
-            .then((snap) => {
-              snap.forEach((docSnap) => {
-                const row = docSnap.data();
-                const msg: ChatMessage = {
-                  id: row.id || docSnap.id,
-                  room_id: row.room_id,
-                  sender_id: row.sender_id,
-                  sender_username: row.sender_username,
-                  message: row.message,
-                  image_url: row.image_url || undefined,
-                  reply_to: row.reply_to || undefined,
-                  reactions: row.reactions || undefined,
-                  game_data: row.game_data || undefined,
-                  created_at: row.created_at,
-                };
-                this.persistMessageLocally(msg);
-                this.dispatchMessage(msg);
-              });
-            })
-            .catch(() => {});
         }
       } catch (e) {
         console.warn('[RoomManager] Firestore hydration notice:', e);
@@ -740,6 +775,26 @@ class RoomManager {
     } catch (e) {}
   }
 
+  private lastDeliveryErrorToastAt = 0;
+
+  private notifyDeliveryFailure(err: any) {
+    const now = Date.now();
+    if (now - this.lastDeliveryErrorToastAt < 15000) return;
+    this.lastDeliveryErrorToastAt = now;
+    try {
+      const { useChatStore } = require('../store/useChatStore');
+      const isQuota = err?.code === 'resource-exhausted' || String(err?.message || '').toLowerCase().includes('quota');
+      useChatStore.setState({
+        actionToast: {
+          type: 'error',
+          message: isQuota
+            ? '⚠️ Message delivery delayed: server Firestore quota temporarily exceeded.'
+            : '⚠️ Could not sync message to server. Please check your connection.',
+        },
+      });
+    } catch (e) {}
+  }
+
   public persistMessage(msg: ChatMessage) {
     if (typeof window === 'undefined') return;
     const roomId = msg.room_id || this.currentRoomId;
@@ -761,25 +816,45 @@ class RoomManager {
     if (isFirebaseConfigured && db && isSenderOrBot && !roomId.startsWith('bot_')) {
       const safeImageUrl =
         msg.image_url && !msg.image_url.startsWith('data:') ? msg.image_url : null;
+      const safeSenderName =
+        String(msg.sender_username || 'Student').trim().slice(0, 50) || 'Student';
+      const safeReplyTo =
+        msg.reply_to && msg.reply_to.id
+          ? {
+              id: String(msg.reply_to.id).slice(0, 128),
+              sender_username: String(msg.reply_to.sender_username || 'Student').trim().slice(0, 50) || 'Student',
+              message: msg.reply_to.message != null ? String(msg.reply_to.message).slice(0, 12000) : null,
+            }
+          : null;
 
-      setDoc(
-        doc(db, COLLECTIONS.MESSAGES, msg.id),
-        {
-          id: msg.id,
-          room_id: roomId,
-          sender_id: msg.sender_id,
-          sender_username: msg.sender_username || 'Student',
-          message: msg.message || '',
-          image_url: safeImageUrl,
-          reply_to_id: msg.reply_to?.id || null,
-          reply_to: msg.reply_to || null,
-          reactions: msg.reactions || null,
-          created_at: msg.created_at || new Date().toISOString(),
-          game_data: msg.game_data || null,
-        },
-        { merge: true }
-      ).catch((err) => {
+      const payload = stripUndefinedDeep({
+        id: msg.id,
+        room_id: roomId,
+        sender_id: msg.sender_id,
+        sender_username: safeSenderName,
+        message: msg.message != null ? String(msg.message).slice(0, 12000) : '',
+        image_url: safeImageUrl,
+        reply_to_id: safeReplyTo?.id || null,
+        reply_to: safeReplyTo,
+        reactions: msg.reactions || null,
+        created_at: msg.created_at || new Date().toISOString(),
+        game_data: msg.game_data || null,
+      });
+
+      const msgRef = doc(db, COLLECTIONS.MESSAGES, msg.id);
+      setDoc(msgRef, payload).catch((err) => {
         console.warn('[Firestore Messages Insert Notice]', err?.message || err);
+        if (err?.code === 'permission-denied' || err?.code === 'invalid-argument') {
+          this.notifyDeliveryFailure(err);
+          return;
+        }
+        setTimeout(() => {
+          if (!db) return;
+          setDoc(msgRef, payload).catch((retryErr) => {
+            console.warn('[Firestore Messages Retry Failed]', retryErr?.message || retryErr);
+            this.notifyDeliveryFailure(retryErr);
+          });
+        }, 600);
       });
     }
   }

@@ -3291,7 +3291,7 @@ export const useChatStore = create<ChatStoreState>()(
         } catch (e) {}
 
         if (activeRoom && currentUser) {
-          const partner = activeRoom.user_two;
+          const partner = activeRoom.user_one.id === currentUser.id ? activeRoom.user_two : activeRoom.user_one;
           roomManager.setPartnerId(partner.id);
           // Reconnect room listeners on page reload
           roomManager.joinRoom(
@@ -3696,7 +3696,7 @@ export const useChatStore = create<ChatStoreState>()(
         }
 
         const newMsg: ChatMessage = {
-          id: 'msg_' + Math.random().toString(36).substring(2, 9),
+          id: 'msg_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8),
           room_id: activeRoom.id,
           sender_id: currentUser.id,
           sender_username: currentUser.username,

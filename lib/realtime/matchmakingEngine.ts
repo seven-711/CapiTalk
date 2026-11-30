@@ -17,8 +17,8 @@ type MatchFoundCallback = (match: MatchPayload) => void;
 
 const STORAGE_QUEUE_KEY = 'capitalk_shared_queue_v4';
 const STORAGE_MATCH_KEY = 'capitalk_shared_matches_v4';
-const QUEUE_HEARTBEAT_MS = 4500;
-const QUEUE_STALE_MS = 14000;
+const QUEUE_HEARTBEAT_MS = 8000;
+const QUEUE_STALE_MS = 22000;
 const ROOM_FRESH_WINDOW_MS = 20000;
 const RECENT_RELAXATION_MS = 3000;
 
@@ -878,18 +878,6 @@ class MatchmakingEngine {
     if (isFirebaseConfigured && db) {
       deleteDoc(doc(db, COLLECTIONS.QUEUE, match.userOne.id)).catch(() => {});
       deleteDoc(doc(db, COLLECTIONS.QUEUE, match.userTwo.id)).catch(() => {});
-
-      // Persist chat_rooms doc once (initiator: userOne)
-      if (this.currentUser?.id === match.userOne.id && !match.roomId.startsWith('bot_')) {
-        setDoc(doc(db, COLLECTIONS.CHAT_ROOMS, match.roomId), {
-          id: match.roomId,
-          user_one: match.userOne.id,
-          user_two: match.userTwo.id,
-          status: 'active',
-          started_at: new Date().toISOString(),
-          ended_at: null,
-        }, { merge: true }).catch(() => {});
-      }
     }
 
     if (typeof window !== 'undefined') {
