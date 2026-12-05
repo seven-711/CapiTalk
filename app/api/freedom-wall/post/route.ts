@@ -1,9 +1,15 @@
 import { NextResponse } from 'next/server';
-import { FREEDOM_WALL_SETTINGS_DOC, getAdminDb, getRequireNoteApproval } from '@/lib/firebase/admin';
+import {
+  FREEDOM_WALL_SETTINGS_DOC,
+  getActiveFreedomNotesCount,
+  getAdminDb,
+  getRequireNoteApproval,
+  invalidateActiveFreedomNotesCountCache,
+} from '@/lib/firebase/admin';
 import { db as clientDb, isFirebaseConfigured, COLLECTIONS } from '@/lib/firebase/client';
 import { validatePostBody, validatePostTitle } from '@/lib/utils/textLimits';
 import { verifyAdminToken } from '@/lib/auth/adminCrypto';
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getCountFromServer, getDoc, getDocs, limit, orderBy, query, setDoc, where } from 'firebase/firestore';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,10 +27,28 @@ async function readRequireNoteApprovalFromServer(): Promise<boolean> {
   );
 }
 
+async function readActiveFreedomNotesCountFromServer(): Promise<number | null> {
+  const adminDb = getAdminDb();
+  return getActiveFreedomNotesCount(
+    adminDb,
+    isFirebaseConfigured && clientDb
+      ? async () => {
+          const snap = await getCountFromServer(
+            query(collection(clientDb!, COLLECTIONS.FREEDOM_POSTS), where('status', '==', 'approved'))
+          );
+          return snap.data().count;
+        }
+      : undefined
+  );
+}
+
 export async function GET() {
-  const requireNoteApproval = await readRequireNoteApprovalFromServer();
+  const [requireNoteApproval, activeNotesCount] = await Promise.all([
+    readRequireNoteApprovalFromServer(),
+    readActiveFreedomNotesCountFromServer(),
+  ]);
   return NextResponse.json(
-    { success: true, requireNoteApproval },
+    { success: true, requireNoteApproval, activeNotesCount },
     { status: 200, headers: { 'Cache-Control': 'no-store' } }
   );
 }
@@ -296,6 +320,10 @@ export async function POST(req: Request) {
     } else if (clientDb) {
       // Note: Requires firestore.rules to allow create or Firebase Admin SDK configured
       await setDoc(doc(clientDb, COLLECTIONS.FREEDOM_POSTS, postData.id), insertPayload);
+    }
+
+    if (finalStatus === 'approved') {
+      invalidateActiveFreedomNotesCountCache();
     }
 
     if (!isAdminMode) {

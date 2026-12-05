@@ -21,6 +21,8 @@ import {
   Megaphone,
   ArrowRight,
   User,
+  FileText,
+  Shield,
 } from 'lucide-react';
 import { FeedbackModal } from './FeedbackModal';
 import { useOnlineCount } from '../lib/hooks/useOnlineCount';
@@ -735,217 +737,201 @@ export const Navbar: React.FC = () => {
       <ModalShell
         isOpen={showMenuDrawer}
         onClose={() => setShowMenuDrawer(false)}
-        ariaLabel="Navigation Menu"
+        ariaLabel="Menu"
         variant="drawer"
-        className="p-5 sm:p-6 justify-between animate-in slide-in-from-right duration-200"
+        className="max-w-[280px] sm:max-w-[300px] p-3 sm:p-4 border-l-0 gap-2.5 animate-in slide-in-from-right duration-200"
       >
-        <div>
-          <div className="flex items-center justify-between pb-4 border-b border-[var(--border-hairline)] mb-5">
-            <div className="flex items-center gap-2.5">
-              <CoinMascot size={26} tiltAngle={-6} />
-              <div>
-                <h3 className="text-lg font-medium text-[var(--text-ink)] leading-tight">CapiTalk Menu</h3>
-                <p className="text-xs text-[var(--color-success-ink)] flex items-center gap-1.5 mt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-[var(--accent-grass)] inline-block" />
-                  {onlineCount} Online Now
-                </p>
-              </div>
-            </div>
+        <div className="flex items-center justify-between px-1.5 py-1">
+          <div className="flex items-center gap-2">
+            <CoinMascot size={22} tiltAngle={-6} />
+            <span className="text-sm font-medium text-[var(--text-ink)]">CapiTalk</span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-success-ink)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-grass)]" />
+              {onlineCount}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMenuDrawer(false)}
+            className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)] transition-colors cursor-pointer"
+            aria-label="Close menu"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav aria-label="Menu links" className="flex flex-col gap-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setViewState('register');
+              setShowMenuDrawer(false);
+            }}
+            className={`w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center justify-between gap-2 transition-colors cursor-pointer mb-1 ${
+              viewState === 'register'
+                ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
+                : 'bg-[var(--surface-sandstone)]/50 text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              {activeUser ? (
+                <span className="w-2 h-2 rounded-full bg-[var(--accent-grass)] shrink-0" />
+              ) : (
+                <User className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">{activeUser ? `@${activeUser.username}` : 'Create Profile'}</span>
+            </span>
+            {activeUser && <span className="text-xs opacity-65 shrink-0">Edit</span>}
+          </button>
+
+          {/* Mobile-only quick destinations (already visible in desktop pill) */}
+          <div className="md:hidden flex flex-col gap-0.5">
             <button
               type="button"
-              onClick={() => setShowMenuDrawer(false)}
-              className="p-2 rounded-full bg-[var(--surface-card)] border border-[var(--border-hairline)] text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)] transition-colors cursor-pointer"
-              aria-label="Close menu"
+              onClick={() => {
+                markFreedomPostsAsRead();
+                setViewState('freedom_wall');
+                setShowMenuDrawer(false);
+              }}
+              className={`w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center justify-between transition-colors cursor-pointer ${
+                viewState === 'freedom_wall' || viewState === 'add_note'
+                  ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
+                  : 'text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70'
+              }`}
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {activeUser && (
-            <div className="mb-4 p-3.5 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-grass)] shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-[var(--text-ink)] truncate">@{activeUser.username}</p>
-                  <p className="text-xs text-[var(--text-muted)] truncate">
-                    {activeUser.department.replace('College of ', '')}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewState('register');
-                  setShowMenuDrawer(false);
-                }}
-                className="text-xs font-medium text-[var(--accent-maroon-ink)] underline underline-offset-4 shrink-0 cursor-pointer"
-              >
-                Edit Profile
-              </button>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            {/* Mobile-only quick destinations (already visible in desktop pill) */}
-            <div className="md:hidden space-y-2 pb-2 border-b border-[var(--border-hairline)]">
-              <button
-                type="button"
-                onClick={() => {
-                  markFreedomPostsAsRead();
-                  setViewState('freedom_wall');
-                  setShowMenuDrawer(false);
-                }}
-                className={`w-full px-4 py-3 rounded-[20px] text-left font-medium text-sm flex items-center justify-between transition-colors cursor-pointer border border-[var(--border-hairline)] ${
-                  viewState === 'freedom_wall' || viewState === 'add_note'
-                    ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
-                    : 'bg-[var(--surface-card)] text-[var(--text-ink)]'
-                }`}
-              >
+              <span className="flex items-center gap-2.5">
+                <MessageSquareText className="w-4 h-4 opacity-75" />
                 <span>Freedom Wall</span>
-                <span className="text-xs opacity-75">Confessions</span>
-              </button>
+              </span>
+              {unreadFreedomNotesCount > 0 && (
+                <span className="text-[11px] px-1.5 rounded-full bg-[var(--color-danger-fill)] text-white">
+                  {unreadFreedomNotesCount > 9 ? '9+' : unreadFreedomNotesCount}
+                </span>
+              )}
+            </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  markMusicPostsAsRead();
-                  setViewState('music_wall');
-                  setShowMenuDrawer(false);
-                }}
-                className={`w-full px-4 py-3 rounded-[20px] text-left font-medium text-sm flex items-center justify-between transition-colors cursor-pointer border border-[var(--border-hairline)] ${
-                  viewState === 'music_wall' || viewState === 'dedicate_song'
-                    ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
-                    : 'bg-[var(--surface-card)] text-[var(--text-ink)]'
-                }`}
-              >
+            <button
+              type="button"
+              onClick={() => {
+                markMusicPostsAsRead();
+                setViewState('music_wall');
+                setShowMenuDrawer(false);
+              }}
+              className={`w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center justify-between transition-colors cursor-pointer ${
+                viewState === 'music_wall' || viewState === 'dedicate_song'
+                  ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
+                  : 'text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Music className="w-4 h-4 opacity-75" />
                 <span>Music Wall</span>
-                <span className="text-xs opacity-75">Dedications</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setViewState('queue');
-                  setShowMenuDrawer(false);
-                }}
-                className={`w-full px-4 py-3 rounded-[20px] text-left font-medium text-sm flex items-center justify-between transition-colors cursor-pointer border border-[var(--border-hairline)] ${
-                  viewState === 'queue'
-                    ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
-                    : 'bg-[var(--surface-card)] text-[var(--text-ink)]'
-                }`}
-              >
-                <span>Random Anonymous Chat</span>
-                <span className="text-xs opacity-75">Matchmaking</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMenuDrawer(false);
-                  setShowLoudspeakerModal(true);
-                }}
-                className="w-full px-4 py-3 rounded-[20px] text-left font-medium text-sm flex items-center justify-between bg-[var(--surface-card)] text-[var(--text-ink)] border border-[var(--border-hairline)] cursor-pointer"
-              >
-                <span>Campus Loudspeaker</span>
-                <span className="text-xs text-[var(--text-muted)]">{activeLoudspeaker ? 'Live Now' : 'Schedule'}</span>
-              </button>
-            </div>
-
-            {/* Utility, Safety & Legal Links */}
-            <button
-              type="button"
-              onClick={() => {
-                setViewState('register');
-                setShowMenuDrawer(false);
-              }}
-              className={`w-full px-4 py-3 rounded-[20px] text-left font-medium text-sm flex items-center justify-between border border-[var(--border-hairline)] transition-colors cursor-pointer ${
-                viewState === 'register'
-                  ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
-                  : 'bg-[var(--surface-card)] text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <User className="w-4 h-4" />
-                {currentUser ? 'Edit Profile' : 'Create Profile'}
               </span>
+              {unreadMusicNotesCount > 0 && (
+                <span className="text-[11px] px-1.5 rounded-full bg-[var(--color-danger-fill)] text-white">
+                  {unreadMusicNotesCount > 9 ? '9+' : unreadMusicNotesCount}
+                </span>
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => {
-                setViewState('blocked_users');
+                setViewState('queue');
                 setShowMenuDrawer(false);
               }}
-              className={`w-full px-4 py-3 rounded-[20px] text-left font-medium text-sm flex items-center justify-between border border-[var(--border-hairline)] transition-colors cursor-pointer ${
-                viewState === 'blocked_users'
+              className={`w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center gap-2.5 transition-colors cursor-pointer ${
+                viewState === 'queue'
                   ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
-                  : 'bg-[var(--surface-card)] text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
+                  : 'text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70'
               }`}
             >
-              <span className="flex items-center gap-2">
-                <UserX className="w-4 h-4 text-[var(--color-danger-ink)]" />
-                <span>Blocked Users</span>
-              </span>
-              <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--surface-sandstone)] text-[var(--text-ink)]">
-                {blockedUserIds.length}
-              </span>
+              <Search className="w-4 h-4 opacity-75" />
+              <span>1-on-1 Chat</span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                setViewState('terms');
                 setShowMenuDrawer(false);
+                setShowLoudspeakerModal(true);
               }}
-              className={`w-full px-4 py-3 rounded-[20px] text-left font-medium text-xs flex items-center justify-between border border-[var(--border-hairline)] transition-colors cursor-pointer ${
-                viewState === 'terms'
-                  ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
-                  : 'bg-[var(--surface-card)] text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
-              }`}
+              className="w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center justify-between text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70 transition-colors cursor-pointer"
             >
-              <span>Terms and Conditions</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setViewState('privacy');
-                setShowMenuDrawer(false);
-              }}
-              className={`w-full px-4 py-3 rounded-[20px] text-left font-medium text-xs flex items-center justify-between border border-[var(--border-hairline)] transition-colors cursor-pointer ${
-                viewState === 'privacy'
-                  ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
-                  : 'bg-[var(--surface-card)] text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]'
-              }`}
-            >
-              <span>Privacy &amp; Data Policy</span>
-              <span className="text-[11px] text-[var(--text-muted)]">Zero-log</span>
-            </button>
-
-            <a
-              href="https://www.facebook.com/share/17PF9MvuSC/"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setShowMenuDrawer(false)}
-              className="w-full px-4 py-3 rounded-[20px] border border-[var(--border-hairline)] bg-[var(--color-coral-pop)] text-[#2c2e2a] font-medium text-xs flex items-center justify-between transition-all hover:brightness-95"
-            >
-              <span className="flex items-center gap-2">
-                <FacebookIcon className="w-4 h-4" />
-                <span>Official Facebook Page</span>
+              <span className="flex items-center gap-2.5">
+                <Megaphone className="w-4 h-4 opacity-75" />
+                <span>Loudspeaker</span>
               </span>
-              <span className="px-2 py-0.5 bg-white text-[#2c2e2a] rounded-full text-[11px]">Follow</span>
-            </a>
+              {activeLoudspeaker && (
+                <span className="w-2 h-2 rounded-full bg-[var(--color-danger-fill)]" />
+              )}
+            </button>
           </div>
-        </div>
 
-        <div className="pt-4 border-t border-[var(--border-hairline)] space-y-1 text-center">
-          <p className="text-xs font-medium text-[var(--text-ink)]">
-            CapiTalk — Capitol University Student Community
-          </p>
-          <p className="text-[11px] text-[var(--text-muted)]">
-            Independent student platform • Not affiliated with Capitol University
-          </p>
-        </div>
+          <button
+            type="button"
+            onClick={() => {
+              setViewState('blocked_users');
+              setShowMenuDrawer(false);
+            }}
+            className={`w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center justify-between transition-colors cursor-pointer ${
+              viewState === 'blocked_users'
+                ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
+                : 'text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <UserX className="w-4 h-4 text-[var(--color-danger-ink)]" />
+              <span>Blocked</span>
+            </span>
+            {blockedUserIds.length > 0 && (
+              <span className="text-xs text-[var(--text-muted)]">{blockedUserIds.length}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setViewState('terms');
+              setShowMenuDrawer(false);
+            }}
+            className={`w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center gap-2.5 transition-colors cursor-pointer ${
+              viewState === 'terms'
+                ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
+                : 'text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70'
+            }`}
+          >
+            <FileText className="w-4 h-4 opacity-75" />
+            <span>Terms</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setViewState('privacy');
+              setShowMenuDrawer(false);
+            }}
+            className={`w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center gap-2.5 transition-colors cursor-pointer ${
+              viewState === 'privacy'
+                ? 'bg-[var(--accent-grass)] text-[#2c2e2a]'
+                : 'text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70'
+            }`}
+          >
+            <Shield className="w-4 h-4 opacity-75" />
+            <span>Privacy</span>
+          </button>
+
+          <a
+            href="https://www.facebook.com/share/17PF9MvuSC/"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setShowMenuDrawer(false)}
+            className="w-full px-3 py-2 rounded-xl text-left font-medium text-sm flex items-center gap-2.5 text-[var(--text-ink)] hover:bg-[var(--surface-sandstone)]/70 transition-colors"
+          >
+            <FacebookIcon className="w-4 h-4 opacity-85" />
+            <span>Facebook</span>
+          </a>
+        </nav>
       </ModalShell>
 
       <FeedbackModal />

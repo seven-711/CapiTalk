@@ -2,14 +2,13 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useChatStore } from '../lib/store/useChatStore';
-import { CU_DEPARTMENTS, getAvatarForPseudonym } from '../lib/constants';
+import { getAvatarForPseudonym } from '../lib/constants';
 import { analyzeContentModeration } from '../lib/utils/profanityFilter';
 import { FreedomPollOption } from '../lib/types';
 import { getOrCreatePersistentUUID } from '../lib/utils/uuid';
 import { countWords, validatePostTitle, validatePostBody, MAX_POST_TITLE_WORDS, MAX_POST_BODY_WORDS } from '../lib/utils/textLimits';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import {
-  ArrowLeft,
   X,
   Plus,
   Trash2,
@@ -19,24 +18,11 @@ import {
   RefreshCw,
   AlertCircle,
   BarChart2,
-  Sparkles,
-  Globe,
-  Heart,
-  MoreHorizontal,
   Music,
-  Play,
-  Pause,
-  Volume2,
 } from 'lucide-react';
 import { VinylDiskPlayer } from './VinylDiskPlayer';
 import { TRENDING_CAMPUS_TRACKS } from '../lib/musicPresets';
 import { isColorDark } from '../lib/utils';
-
-const FbCommentSvg = ({ className = 'w-4 h-4' }: { className?: string }) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
-    <path fillRule="evenodd" d="M4.5 3.75A2.25 2.25 0 002.25 6v10.5A2.25 2.25 0 004.5 18.75h2.25v3.19c0 .67.8 1.02 1.3.57l3.76-3.76h7.69A2.25 2.25 0 0021.75 16.5V6a2.25 2.25 0 00-2.25-2.25H4.5zM6 8.25a.75.75 0 01.75-.75h10.5a.75.75 0 010 1.5H6.75A.75.75 0 016 8.25zm0 3.75a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5H6.75A.75.75 0 016 12z" clipRule="evenodd" />
-  </svg>
-);
 
 interface CampusGifItem {
   title: string;
@@ -165,8 +151,7 @@ export const PostNotePage: React.FC = () => {
     }
   }, [isAdminUser]);
 
-  const [alias, setAlias] = useState(currentUser ? currentUser.username : 'Anon Student');
-  const [department, setDepartment] = useState<string>(currentUser ? currentUser.department : 'General');
+  const [alias] = useState(currentUser ? currentUser.username : 'Anon');
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [selectedColor, setSelectedColor] = useState('#f5e211');
@@ -441,11 +426,11 @@ export const PostNotePage: React.FC = () => {
     try {
       const authorAlias = postAsAdmin
         ? 'Admin'
-        : (currentUser ? currentUser.username : (alias.trim() || 'Anon Student'));
+        : (currentUser ? currentUser.username : (alias.trim() || 'Anon'));
 
       const authorDepartment = postAsAdmin
         ? ''
-        : (currentUser ? currentUser.department : (department || 'General'));
+        : (currentUser?.department || 'General');
 
       const authorAvatar = postAsAdmin
         ? '/avatars/coin-left.jpg'
@@ -502,11 +487,7 @@ export const PostNotePage: React.FC = () => {
 
   const currentAuthorAlias = postAsAdmin
     ? 'Admin'
-    : (currentUser ? currentUser.username : (alias.trim() || 'Anon Student'));
-
-  const currentAuthorDept = postAsAdmin
-    ? 'Admin'
-    : (currentUser ? currentUser.department : (department || 'General'));
+    : (currentUser ? currentUser.username : (alias.trim() || 'Anon'));
 
   const previewAvatar = postAsAdmin
     ? '/avatars/coin-left.jpg'
@@ -535,19 +516,11 @@ export const PostNotePage: React.FC = () => {
               <img
                 src={previewAvatar}
                 alt={currentAuthorAlias}
-                className="w-9 h-9 rounded-full border border-[var(--border-hairline)] object-cover bg-[var(--surface-sandstone)] shrink-0"
+                className="w-8 h-8 rounded-full border border-[var(--border-hairline)] object-cover bg-[var(--surface-sandstone)] shrink-0"
               />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-medium text-xs sm:text-sm text-[var(--text-ink)] truncate">
-                    {currentAuthorAlias}
-                  </span>
-                  <span className="text-[10px] font-medium px-2 py-0.5 bg-[#701a31]/10 dark:bg-[#701a31]/30 text-[#701a31] dark:text-[var(--accent-maroon-ink)] rounded-full border border-[#701a31]/25 shrink-0">
-                    {currentAuthorDept.replace('College of ', '')}
-                  </span>
-                </div>
-                <p className="text-[11px] text-[var(--text-muted)] font-normal">Posting to Campus Wall</p>
-              </div>
+              <span className="font-medium text-sm text-[var(--text-ink)] truncate">
+                {currentAuthorAlias}
+              </span>
             </div>
 
             {/* Admin Switcher */}
@@ -562,7 +535,7 @@ export const PostNotePage: React.FC = () => {
                   }}
                   className="rounded text-[#701a31] focus:ring-[#701a31]"
                 />
-                <span>Admin Post</span>
+                <span>Admin</span>
               </label>
             )}
           </div>
@@ -570,9 +543,9 @@ export const PostNotePage: React.FC = () => {
           {/* Optional Title (Max 20 words) */}
           <div className="space-y-1.5">
             <label htmlFor="post-note-title" className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between px-1">
-              <span>Title <span className="text-[var(--text-muted)] font-normal">(Optional)</span></span>
-              <span className={`text-[11px] font-medium ${countWords(title) > MAX_POST_TITLE_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
-                {countWords(title)}/{MAX_POST_TITLE_WORDS} words
+              <span>Title</span>
+              <span className={`text-[11px] font-normal tabular-nums ${countWords(title) > MAX_POST_TITLE_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
+                {countWords(title)}/{MAX_POST_TITLE_WORDS}
               </span>
             </label>
             <input
@@ -587,8 +560,8 @@ export const PostNotePage: React.FC = () => {
               }}
               aria-invalid={Boolean(titleRequiredError || (titleTouched && !validatePostTitle(title).valid))}
               aria-describedby={titleRequiredError || (titleTouched && validatePostTitle(title).error) ? 'post-note-title-error' : undefined}
-              placeholder="Give your note a catchy headline (max 20 words)..."
-              className="w-full ui-input px-3.5 py-2.5 text-sm sm:text-base font-medium rounded-[20px]"
+              placeholder="Optional"
+              className="w-full ui-input px-3.5 py-2.5 text-sm sm:text-base font-medium rounded-[16px]"
             />
             {(titleRequiredError || (titleTouched && validatePostTitle(title).error)) && (
               <p id="post-note-title-error" className="text-xs font-medium text-[var(--color-danger-ink)] px-1">
@@ -600,12 +573,12 @@ export const PostNotePage: React.FC = () => {
           {/* Text Area (Max 1000 words) */}
           <div className="space-y-1.5">
             <label htmlFor="post-note-message" className="text-xs font-medium text-[var(--text-ink)] flex items-center justify-between px-1">
-              <span>Note Message <span className="text-[var(--color-danger-ink)]">*</span></span>
-              <span className={`text-[11px] font-medium ${countWords(message) > MAX_POST_BODY_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
-                {countWords(message)}/{MAX_POST_BODY_WORDS} words
+              <span>Note <span className="text-[var(--color-danger-ink)]">*</span></span>
+              <span className={`text-[11px] font-normal tabular-nums ${countWords(message) > MAX_POST_BODY_WORDS ? 'text-[var(--color-danger-ink)]' : 'text-[var(--text-muted)]'}`}>
+                {countWords(message)}/{MAX_POST_BODY_WORDS}
               </span>
             </label>
-            <div className={`transition-colors rounded-[20px] ${
+            <div className={`transition-colors rounded-[16px] ${
               messageRequiredError
                 ? 'border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] p-3'
                 : 'p-1'
@@ -613,7 +586,7 @@ export const PostNotePage: React.FC = () => {
               <textarea
                 id="post-note-message"
                 ref={messageInputRef}
-                rows={6}
+                rows={5}
                 value={message}
                 onBlur={() => setMessageTouched(true)}
                 onChange={(e) => {
@@ -622,7 +595,7 @@ export const PostNotePage: React.FC = () => {
                 }}
                 aria-invalid={Boolean(messageRequiredError || (messageTouched && !validatePostBody(message).valid))}
                 aria-describedby={(messageRequiredError || (messageTouched && validatePostBody(message).error)) ? 'post-note-message-error' : undefined}
-                placeholder={messageRequiredError ? "Please enter your message before publishing..." : "What's on your mind? Share confessions, stories, or midterm notes (up to 1000 words)..."}
+                placeholder={messageRequiredError ? 'Write a note first' : 'Write your note...'}
                 className="w-full text-sm sm:text-base text-[var(--text-ink)] placeholder-[var(--text-muted)] bg-transparent border-0 focus:ring-0 focus:outline-none resize-y leading-relaxed"
                 autoFocus
               />
@@ -630,7 +603,7 @@ export const PostNotePage: React.FC = () => {
             {(messageRequiredError || (messageTouched && validatePostBody(message).error)) && (
               <p id="post-note-message-error" className="text-xs font-medium text-[var(--color-danger-ink)] px-1 flex items-center gap-1.5 animate-in fade-in duration-150">
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-danger-ink)] inline-block" />
-                {validatePostBody(message).error || 'Please write your note before publishing.'}
+                {validatePostBody(message).error || 'Please write a note.'}
               </p>
             )}
           </div>
@@ -672,13 +645,13 @@ export const PostNotePage: React.FC = () => {
             </div>
           )}
 
-          {/* Campus Poll Creator Form */}
+          {/* Poll Creator Form */}
           {showPollForm && (
             <div className="p-4 bg-[var(--surface-sandstone)] border border-[var(--border-hairline)] rounded-[20px] space-y-3 animate-in fade-in duration-150">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-[var(--text-ink)] flex items-center gap-1.5">
                   <BarChart2 className="w-4 h-4 text-[#701a31] dark:text-[var(--accent-maroon-ink)]" />
-                  <span>Campus Poll</span>
+                  <span>Poll</span>
                 </span>
                 <button
                   type="button"
@@ -697,9 +670,9 @@ export const PostNotePage: React.FC = () => {
                 type="text"
                 value={pollQuestion}
                 onChange={(e) => setPollQuestion(e.target.value)}
-                placeholder="Poll question / topic (optional)"
+                placeholder="Question (optional)"
                 maxLength={100}
-                className="w-full ui-input px-3 py-2 text-xs sm:text-sm rounded-[20px] font-medium"
+                className="w-full ui-input px-3 py-2 text-xs sm:text-sm rounded-[16px] font-medium"
               />
 
               <div className="space-y-2">
@@ -711,14 +684,14 @@ export const PostNotePage: React.FC = () => {
                       onChange={(e) => handlePollOptionChange(idx, e.target.value)}
                       placeholder={`Option ${idx + 1}`}
                       maxLength={60}
-                      className="flex-1 ui-input px-3 py-1.5 text-xs sm:text-sm rounded-[20px] font-medium"
+                      className="flex-1 ui-input px-3 py-1.5 text-xs sm:text-sm rounded-[16px] font-medium"
                     />
                     {pollOptions.length > 2 && (
                       <button
                         type="button"
                         onClick={() => handleRemovePollOption(idx)}
                         className="p-1.5 text-[var(--text-muted)] hover:text-[var(--color-danger-ink)] rounded-full cursor-pointer"
-                        title="Delete option"
+                        aria-label={`Delete option ${idx + 1}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -734,7 +707,7 @@ export const PostNotePage: React.FC = () => {
                   className="text-xs font-medium text-[#701a31] dark:text-[var(--accent-maroon-ink)] hover:underline flex items-center gap-1 cursor-pointer pt-1"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add Option ({pollOptions.length}/4)</span>
+                  <span>Add option</span>
                 </button>
               )}
             </div>
@@ -743,10 +716,9 @@ export const PostNotePage: React.FC = () => {
           {/* Color & Toolbar Actions + Bottom Buttons */}
           <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
             {/* Color Palette & Media Actions */}
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap">
               {!postAsAdmin && (
-                <div className="flex items-center gap-1.5 mr-1">
-                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Color:</span>
+                <div className="flex items-center gap-1.5" role="group" aria-label="Note color">
                   {POST_COLORS.map((c) => (
                     <button
                       key={c.hex}
@@ -756,9 +728,9 @@ export const PostNotePage: React.FC = () => {
                       className={`w-6 h-6 rounded-full border border-[var(--border-hairline)] transition-transform flex items-center justify-center cursor-pointer ${
                         selectedColor === c.hex
                           ? 'ring-2 ring-[var(--text-ink)] scale-110'
-                          : 'opacity-75 hover:opacity-100'
+                          : 'opacity-80 hover:opacity-100'
                       }`}
-                      title={c.name}
+                      aria-label={c.name}
                     >
                       {selectedColor === c.hex && (
                         <Check className={`w-3 h-3 ${c.hex === '#701a31' || c.hex === '#c41e3a' ? 'text-white' : 'text-[#2c2e2a]'}`} />
@@ -768,41 +740,47 @@ export const PostNotePage: React.FC = () => {
                 </div>
               )}
 
+              {!postAsAdmin && <span className="h-4 w-px bg-[var(--border-hairline)] hidden sm:inline-block" aria-hidden="true" />}
+
               {/* Media & Poll Action Buttons */}
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setShowGifModal(true)}
-                  className="p-2 rounded-full hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)] transition-colors cursor-pointer"
-                  title="Attach GIF"
+                  className={`px-2.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    attachedMedia
+                      ? 'bg-[var(--surface-sandstone)] text-[var(--text-ink)]'
+                      : 'hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)]'
+                  }`}
                 >
-                  <Film className="w-4 h-4" />
+                  <Film className="w-3.5 h-3.5" />
+                  <span>GIF</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowSongModal(true)}
-                  className={`p-2 rounded-full transition-colors cursor-pointer relative ${
+                  className={`px-2.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     attachedSong
                       ? 'bg-[#f5e211] text-[#2c2e2a]'
                       : 'hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)]'
                   }`}
-                  title={attachedSong ? 'Change Attached Song' : 'Attach Song'}
                 >
-                  <Music className="w-4 h-4" />
+                  <Music className="w-3.5 h-3.5" />
+                  <span>Song</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowPollForm(!showPollForm)}
-                  className={`p-2 rounded-full transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     showPollForm
                       ? 'bg-[#8ed462] text-[#2c2e2a]'
                       : 'hover:bg-[var(--surface-sandstone)] text-[var(--text-muted)] hover:text-[var(--text-ink)]'
                   }`}
-                  title={showPollForm ? 'Remove Poll' : 'Add Poll'}
                 >
-                  <BarChart2 className="w-4 h-4" />
+                  <BarChart2 className="w-3.5 h-3.5" />
+                  <span>Poll</span>
                 </button>
               </div>
             </div>
@@ -841,8 +819,8 @@ export const PostNotePage: React.FC = () => {
         {/* ── Live Note Preview Card ────────────────────────────────────────── */}
         <div className="space-y-2 mt-5 px-3 sm:px-0">
           <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wider flex items-center gap-1.5">
-              <span>Preview</span>
+            <span className="text-xs font-medium text-[var(--text-muted)]">
+              Preview
             </span>
           </div>
 
@@ -854,107 +832,83 @@ export const PostNotePage: React.FC = () => {
             return (
               <article
                 style={{ backgroundColor: cardBgColor }}
-                className={`rounded-[20px] border overflow-visible relative transition-colors duration-200 ${
+                className={`rounded-[20px] border overflow-hidden relative transition-colors duration-200 ${
                   isDark
                     ? 'border-white/20 text-white'
                     : 'border-[var(--border-hairline)] text-[#2c2e2a]'
                 }`}
               >
                 {/* Post Header */}
-                <div className="p-4 pb-2.5 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {/* Profile Avatar */}
-                    <div className="relative shrink-0">
-                      <img
-                        src={previewAvatar}
-                        alt={currentAuthorAlias}
-                        className={`w-10 h-10 rounded-full border object-cover ${
-                          isDark ? 'border-white/40 bg-white/10' : 'border-black/15 bg-black/5'
+                <div className="p-4 pb-2.5 flex items-center gap-2.5 min-w-0">
+                  <div className="relative shrink-0">
+                    <img
+                      src={previewAvatar}
+                      alt={currentAuthorAlias}
+                      className={`w-9 h-9 rounded-full border object-cover ${
+                        isDark ? 'border-white/40 bg-white/10' : 'border-black/15 bg-black/5'
+                      }`}
+                    />
+                    {postAsAdmin && (
+                      <div
+                        className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#2ba0ff] border border-[#fffdf6] flex items-center justify-center text-[9px] text-[#2c2e2a] font-medium"
+                        title="Official Admin"
+                      >
+                        ✓
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`font-medium text-sm truncate max-w-[180px] sm:max-w-[260px] leading-tight ${
+                          isDark ? 'text-white' : 'text-[#2c2e2a]'
                         }`}
-                      />
+                      >
+                        {currentAuthorAlias}
+                      </span>
+
                       {postAsAdmin && (
-                        <div
-                          className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#2ba0ff] border border-[#fffdf6] flex items-center justify-center text-[9px] text-[#2c2e2a] font-medium"
-                          title="Official Admin"
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-medium rounded-full shrink-0 border ${
+                            isDark ? 'bg-white/20 text-white border-white/30' : 'bg-[#701a31]/10 text-[#701a31] border-[#701a31]/30'
+                          }`}
                         >
-                          ✓
-                        </div>
+                          Official
+                        </span>
                       )}
                     </div>
 
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className={`font-medium text-[14.5px] truncate max-w-[170px] sm:max-w-[240px] text-left leading-tight ${
-                            isDark ? 'text-white' : 'text-[#2c2e2a]'
-                          }`}
-                        >
-                          {currentAuthorAlias}
-                        </span>
-
-                        {/* Status Pills */}
-                        {postAsAdmin ? (
-                          <span
-                            className={`px-2 py-0.5 text-[10px] font-medium rounded-full uppercase tracking-wider shrink-0 border ${
-                              isDark ? 'bg-white/20 text-white border-white/30' : 'bg-[#701a31]/10 text-[#701a31] border-[#701a31]/30'
-                            }`}
-                          >
-                            Official
-                          </span>
-                        ) : (
-                          <span
-                            className={`px-2 py-0.5 text-[10px] font-medium rounded-full uppercase tracking-wider shrink-0 border ${
-                              isDark ? 'bg-white/20 text-white border-white/30' : 'bg-black/5 text-[#2c2e2a] border-black/15'
-                            }`}
-                          >
-                            You
-                          </span>
-                        )}
-                      </div>
-
-                      <div
-                        className={`flex items-center gap-1 text-[12px] leading-tight mt-0.5 ${
-                          isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'
-                        }`}
-                      >
-                        {!postAsAdmin && currentAuthorDept && (
-                          <>
-                            <span className="font-normal truncate max-w-[130px] sm:max-w-[180px]">
-                              {currentAuthorDept.replace('College of ', '')}
-                            </span>
-                            <span>·</span>
-                          </>
-                        )}
-                        <span>Just now</span>
-                        <span>·</span>
-                        <Globe className={`w-3 h-3 shrink-0 ${isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'}`} />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 3-Dots More Options Menu */}
-                  <div className="shrink-0">
-                    <button
-                      type="button"
-                      disabled
-                      className={`p-1.5 rounded-full ${
-                        isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'
+                    <div
+                      className={`text-[11px] leading-tight mt-0.5 ${
+                        isDark ? 'text-white/75' : 'text-[#2c2e2a]/65'
                       }`}
                     >
-                      <MoreHorizontal className="w-4 h-4" />
-                    </button>
+                      Just now
+                    </div>
                   </div>
                 </div>
 
-                {/* Post Message Body */}
-                <div
-                  className={`px-4 pb-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                    isDark ? 'text-white' : 'text-[#2c2e2a]'
-                  }`}
-                >
-                  {message.trim() || (
-                    <span className="opacity-60 italic">Your note confession or vibe will appear here...</span>
+                {/* Post Title & Message Body */}
+                <div className="px-4 pb-4 space-y-1">
+                  {title.trim() && (
+                    <h3
+                      className={`text-base font-medium leading-snug break-words ${
+                        isDark ? 'text-white' : 'text-[#2c2e2a]'
+                      }`}
+                    >
+                      {title.trim()}
+                    </h3>
                   )}
+                  <div
+                    className={`text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                      isDark ? 'text-white' : 'text-[#2c2e2a]'
+                    }`}
+                  >
+                    {message.trim() || (
+                      <span className="opacity-55">Your note appears here</span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Attached Song Vinyl Disk Preview */}
@@ -975,7 +929,7 @@ export const PostNotePage: React.FC = () => {
                 {/* Attached Image / Animated GIF Media */}
                 {attachedMedia && (
                   <div
-                    className={`relative w-full bg-[#171815] overflow-hidden select-none border-y ${
+                    className={`relative w-full bg-[#171815] overflow-hidden select-none border-t ${
                       isDark ? 'border-white/20' : 'border-black/10'
                     }`}
                   >
@@ -992,30 +946,19 @@ export const PostNotePage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Campus Poll Preview */}
+                {/* Poll Preview */}
                 {showPollForm && (
                   <div
-                    className={`mx-4 my-2.5 p-3 rounded-[20px] border ${
+                    className={`mx-4 mb-4 p-3 rounded-[16px] border ${
                       isDark
                         ? 'bg-white/10 border-white/20 text-white'
                         : 'bg-[#fffdf6]/75 border-black/10 text-[#2c2e2a]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span
-                        className={`text-[11px] font-medium uppercase tracking-wider flex items-center gap-1.5 truncate ${
-                          isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'
-                        }`}
-                      >
-                        <BarChart2 className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#2ba0ff]'}`} />
-                        <span className="truncate">{pollQuestion.trim() || 'Campus Poll'}</span>
-                      </span>
-                      <span
-                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 border ${
-                          isDark ? 'bg-white/20 text-white border-white/30' : 'bg-white text-[#2c2e2a]/75 border-black/10'
-                        }`}
-                      >
-                        Tap option to vote
+                    <div className="flex items-center gap-1.5 mb-2">
+                      <BarChart2 className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-[#2ba0ff]'}`} />
+                      <span className={`text-xs font-medium truncate ${isDark ? 'text-white/90' : 'text-[#2c2e2a]'}`}>
+                        {pollQuestion.trim() || 'Poll'}
                       </span>
                     </div>
 
@@ -1023,7 +966,7 @@ export const PostNotePage: React.FC = () => {
                       {pollOptions.map((opt, idx) => (
                         <div
                           key={idx}
-                          className={`w-full text-left p-2.5 rounded-full border text-xs font-medium truncate ${
+                          className={`w-full text-left px-3 py-2 rounded-full border text-xs font-medium truncate ${
                             isDark
                               ? 'bg-white/15 border-white/20 text-white'
                               : 'bg-white border-black/10 text-[#2c2e2a]'
@@ -1033,53 +976,8 @@ export const PostNotePage: React.FC = () => {
                         </div>
                       ))}
                     </div>
-                    <p className={`text-[10px] text-center mt-1.5 italic ${isDark ? 'text-white/80' : 'text-[#2c2e2a]/70'}`}>
-                      Vote to reveal results
-                    </p>
                   </div>
                 )}
-
-                {/* Post Metrics Bar */}
-                <div
-                  className={`px-4 py-2 flex items-center justify-between text-[13px] border-t ${
-                    isDark ? 'border-white/15 text-white/80' : 'border-black/10 text-[#2c2e2a]/70'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className={`font-medium text-[13px] ${isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'}`}>
-                      Be the first to react
-                    </span>
-                  </div>
-
-                  <span className={`font-medium text-[13px] ${isDark ? 'text-white/90' : 'text-[#2c2e2a]/75'}`}>
-                    0 comments
-                  </span>
-                </div>
-
-                {/* Action Buttons Bar */}
-                <div
-                  className={`px-2 py-1.5 flex items-center justify-between border-t ${
-                    isDark ? 'border-white/15' : 'border-black/10'
-                  }`}
-                >
-                  <div
-                    className={`flex-1 py-1.5 rounded-full flex items-center justify-center gap-1.5 text-[13.5px] font-medium ${
-                      isDark ? 'text-white/80' : 'text-[#2c2e2a]/80'
-                    }`}
-                  >
-                    <Heart className="w-4 h-4" />
-                    <span>Like</span>
-                  </div>
-
-                  <div
-                    className={`flex-1 py-1.5 rounded-full flex items-center justify-center gap-1.5 text-[13.5px] font-medium ${
-                      isDark ? 'text-white/80' : 'text-[#2c2e2a]/80'
-                    }`}
-                  >
-                    <FbCommentSvg className="w-4 h-4" />
-                    <span>Comment</span>
-                  </div>
-                </div>
               </article>
             );
           })()}
@@ -1090,20 +988,20 @@ export const PostNotePage: React.FC = () => {
       <ModalShell
         isOpen={showSongModal}
         onClose={() => setShowSongModal(false)}
-        ariaLabel="Select Soundtrack"
+        ariaLabel="Add Song"
         variant="center"
         className="p-5 sm:p-6 max-w-md w-full text-left max-h-[85vh] flex flex-col overflow-hidden"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)] shrink-0">
           <div className="flex items-center gap-1.5 font-medium text-sm text-[var(--text-ink)]">
-            <span>Select Soundtrack</span>
+            <span>Add Song</span>
           </div>
           <button
             type="button"
             onClick={() => setShowSongModal(false)}
             className="p-1.5 hover:bg-[var(--surface-sandstone)] rounded-full text-[var(--text-muted)] hover:text-[var(--text-ink)] cursor-pointer transition-colors"
-            aria-label="Close soundtrack selector"
+            aria-label="Close song picker"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1117,7 +1015,7 @@ export const PostNotePage: React.FC = () => {
               type="text"
               value={songSearchTerm}
               onChange={(e) => setSongSearchTerm(e.target.value)}
-              placeholder="Search track title or artist..."
+              placeholder="Search songs..."
               className="w-full ui-input pl-9 pr-8 py-2 text-xs rounded-full font-medium"
               autoFocus
             />
@@ -1228,12 +1126,12 @@ export const PostNotePage: React.FC = () => {
       <ModalShell
         isOpen={showGifModal}
         onClose={() => setShowGifModal(false)}
-        ariaLabel="Select a GIF"
+        ariaLabel="Add GIF"
         variant="center"
         className="p-5 sm:p-6 max-w-md w-full text-left max-h-[80vh] flex flex-col overflow-hidden"
       >
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)] shrink-0">
-          <span className="text-sm font-medium text-[var(--text-ink)]">Select a GIF</span>
+          <span className="text-sm font-medium text-[var(--text-ink)]">Add GIF</span>
           <button
             type="button"
             onClick={() => setShowGifModal(false)}
@@ -1251,7 +1149,7 @@ export const PostNotePage: React.FC = () => {
               type="text"
               value={gifSearchTerm}
               onChange={(e) => setGifSearchTerm(e.target.value)}
-              placeholder="Search GIFs..."
+              placeholder="Search..."
               className="w-full ui-input pl-9 pr-3 py-1.5 text-xs rounded-full font-medium"
             />
           </div>
@@ -1338,8 +1236,8 @@ export const PostNotePage: React.FC = () => {
 
             <p className="text-xs text-[var(--text-muted)] mt-1">
               {postAsAdmin || !requireNoteApproval
-                ? 'Published live to Freedom Wall'
-                : 'Submitted for review'}
+                ? 'Posted to Freedom Wall'
+                : 'Sent for review'}
             </p>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { getAdminDb } from '@/lib/firebase/admin';
+import { getAdminDb, invalidateActiveFreedomNotesCountCache } from '@/lib/firebase/admin';
 import { COLLECTIONS } from '@/lib/firebase/client';
 import { verifyAdminToken } from '@/lib/auth/adminCrypto';
 
@@ -73,6 +73,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'No matching posts found to approve.' }, { status: 404 });
       }
 
+      invalidateActiveFreedomNotesCountCache();
       return NextResponse.json({ success: true, status: 'approved', approvedIds, failedIds });
     }
 
@@ -88,6 +89,7 @@ export async function POST(req: Request) {
       }
       try {
         await postRef.update({ status: 'approved' });
+        invalidateActiveFreedomNotesCountCache();
         return NextResponse.json({ success: true, status: 'approved' });
       } catch (err: any) {
         if (isFirestoreNotFound(err)) {
@@ -175,6 +177,7 @@ export async function POST(req: Request) {
       }
 
       await postRef.delete();
+      invalidateActiveFreedomNotesCountCache();
       return NextResponse.json({ success: true });
     }
 

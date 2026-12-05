@@ -32,10 +32,7 @@ export function getWsUrl(): string | null {
       return configured.replace(/^http/i, 'ws');
     }
     const isLocalHost = /^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(configured);
-    const protocol =
-      typeof window !== 'undefined'
-        ? (window.location.protocol === 'https:' && !isLocalHost ? 'wss:' : 'ws:')
-        : (isLocalHost ? 'ws:' : 'wss:');
+    const protocol = isLocalHost ? 'ws:' : 'wss:';
     return `${protocol}//${configured.replace(/^\/+/, '')}`;
   }
   if (typeof window !== 'undefined') {

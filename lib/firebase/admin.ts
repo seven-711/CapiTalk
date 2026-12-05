@@ -88,6 +88,44 @@ export function getAdminDb(): Firestore | null {
 
 export const FREEDOM_WALL_SETTINGS_DOC = 'freedom_wall';
 
+const ACTIVE_NOTES_COUNT_TTL_MS = 60_000;
+let cachedActiveNotesCount: { value: number; expiresAt: number } | null = null;
+
+export function invalidateActiveFreedomNotesCountCache(): void {
+  cachedActiveNotesCount = null;
+}
+
+export async function getActiveFreedomNotesCount(
+  adminDb: Firestore | null,
+  fallbackRead?: () => Promise<number | null>
+): Promise<number | null> {
+  const now = Date.now();
+  if (cachedActiveNotesCount && now < cachedActiveNotesCount.expiresAt) {
+    return cachedActiveNotesCount.value;
+  }
+
+  try {
+    let count: number | null = null;
+    if (adminDb) {
+      const snap = await adminDb
+        .collection('freedom_posts')
+        .where('status', '==', 'approved')
+        .count()
+        .get();
+      count = snap.data().count;
+    } else if (fallbackRead) {
+      count = await fallbackRead();
+    }
+
+    if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
+      cachedActiveNotesCount = { value: count, expiresAt: now + ACTIVE_NOTES_COUNT_TTL_MS };
+      return count;
+    }
+  } catch (e) {}
+
+  return cachedActiveNotesCount?.value ?? null;
+}
+
 export async function getRequireNoteApproval(
   adminDb: Firestore | null,
   fallbackRead?: () => Promise<boolean | undefined>

@@ -183,6 +183,7 @@ export const FreedomWall: React.FC = () => {
   const {
     currentUser,
     freedomPosts,
+    totalActiveFreedomPostsCount,
     addFreedomPost,
     deleteFreedomPost,
     approveFreedomPost,
@@ -917,10 +918,22 @@ export const FreedomWall: React.FC = () => {
     setCurrentPage(1);
   }, [activeTab, departmentFilter, searchQuery]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredPosts.length / NOTES_PER_PAGE));
+  const isUnfilteredPublicFeed =
+    (activeTab === 'latest' || activeTab === 'trending') &&
+    departmentFilter === 'all' &&
+    !searchQuery.trim();
+
+  const effectiveTotalNotes =
+    isUnfilteredPublicFeed && hasMoreFreedomPosts
+      ? Math.max(filteredPosts.length, totalActiveFreedomPostsCount)
+      : filteredPosts.length;
+
+  const loadedPages = Math.max(1, Math.ceil(filteredPosts.length / NOTES_PER_PAGE));
+  const totalPages = Math.max(1, Math.ceil(effectiveTotalNotes / NOTES_PER_PAGE));
+  const maxReachablePage = hasMoreFreedomPosts ? Math.min(totalPages, loadedPages + 1) : totalPages;
 
   const visiblePageNumbers = React.useMemo(() => {
-    const maxPage = Math.max(3, totalPages);
+    const maxPage = Math.max(1, totalPages);
     let start = Math.max(1, currentPage - 1);
     let end = start + 2;
 
@@ -1008,11 +1021,14 @@ export const FreedomWall: React.FC = () => {
   }, [targetPostId, freedomPosts, NOTES_PER_PAGE, departmentFilter, searchQuery, activeTab, myPostIds, currentUserId, isPinnedActive, currentPage, setTargetPostId]);
 
   const handlePageChange = (newPage: number) => {
-    if (newPage < 1 || newPage > totalPages) return;
+    if (newPage < 1 || newPage > maxReachablePage) return;
     setCurrentPage(newPage);
     const el = document.getElementById('posts-feed-container');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    if (newPage * NOTES_PER_PAGE > filteredPosts.length && hasMoreFreedomPosts && !isFetchingMoreFreedomPosts) {
+      void loadMoreFreedomPosts();
     }
   };
 
@@ -1763,14 +1779,40 @@ export const FreedomWall: React.FC = () => {
           </div>
         ) : (
           <div id="posts-feed-container" className="scroll-mt-6 space-y-3 sm:space-y-4">
+            <div className="flex items-center justify-between px-1 text-xs text-[var(--text-muted)]">
+              <span>
+                <span className="font-medium text-[var(--text-ink)]">{effectiveTotalNotes}</span>{' '}
+                {effectiveTotalNotes === 1 ? 'active note' : 'active notes'}
+              </span>
+              {totalPages > 1 && (
+                <span>
+                  Page {currentPage} of {totalPages}
+                </span>
+              )}
+            </div>
+
             <div className="space-y-3 sm:space-y-4 mb-4">
-              {paginatedPosts.map((post) => renderPostCard(post))}
+              {paginatedPosts.length > 0 ? (
+                paginatedPosts.map((post) => renderPostCard(post))
+              ) : isFetchingMoreFreedomPosts ? (
+                <div className="py-12 text-center text-xs text-[var(--text-muted)]">
+                  Loading notes…
+                </div>
+              ) : null}
             </div>
 
             {/* ── Minimalist Pagination Controls ─────────────────────────────────── */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-[var(--surface-card)] border border-[var(--border-hairline)] rounded-[20px] sm:rounded-[28px] p-3.5 sm:p-4">
               <span className="text-xs font-normal text-[var(--text-muted)] text-center sm:text-left">
-                Showing <span className="font-medium text-[var(--text-ink)]">{((currentPage - 1) * NOTES_PER_PAGE) + 1}</span> - <span className="font-medium text-[var(--text-ink)]">{Math.min(currentPage * NOTES_PER_PAGE, filteredPosts.length)}</span> of <span className="font-medium text-[var(--text-ink)]">{filteredPosts.length}</span> notes
+                Showing{' '}
+                <span className="font-medium text-[var(--text-ink)]">
+                  {paginatedPosts.length > 0 ? ((currentPage - 1) * NOTES_PER_PAGE) + 1 : 0}
+                </span>{' '}
+                -{' '}
+                <span className="font-medium text-[var(--text-ink)]">
+                  {((currentPage - 1) * NOTES_PER_PAGE) + paginatedPosts.length}
+                </span>{' '}
+                of <span className="font-medium text-[var(--text-ink)]">{effectiveTotalNotes}</span> notes
               </span>
 
               <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-0.5">
@@ -1786,7 +1828,7 @@ export const FreedomWall: React.FC = () => {
 
                 <div className="flex items-center gap-1">
                   {visiblePageNumbers.map((pageNum) => {
-                    const isDisabled = pageNum > totalPages;
+                    const isDisabled = pageNum > maxReachablePage;
                     const isCurrent = pageNum === currentPage;
                     return (
                       <button
@@ -1811,7 +1853,7 @@ export const FreedomWall: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handlePageChange(currentPage + 1)}
-                  disabled={currentPage >= totalPages}
+                  disabled={currentPage >= maxReachablePage}
                   className="w-8 h-8 rounded-full border border-[var(--border-hairline)] font-medium text-xs flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-[var(--surface-card)] hover:bg-[var(--surface-sandstone)] text-[var(--text-ink)] shrink-0 cursor-pointer"
                   title="Next Page (>)"
                 >
@@ -1821,7 +1863,7 @@ export const FreedomWall: React.FC = () => {
             </div>
 
             {/* ── Load more from Firestore ───────────────────────────────────── */}
-            {hasMoreFreedomPosts && currentPage >= totalPages && (
+            {hasMoreFreedomPosts && currentPage >= loadedPages && (
               <div className="flex justify-center pt-1 pb-2">
                 <button
                   type="button"
@@ -1829,7 +1871,11 @@ export const FreedomWall: React.FC = () => {
                   disabled={isFetchingMoreFreedomPosts}
                   className="btn-pill-ghost px-5 py-2 text-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {isFetchingMoreFreedomPosts ? 'Loading…' : 'Load more notes'}
+                  {isFetchingMoreFreedomPosts
+                    ? 'Loading…'
+                    : effectiveTotalNotes > filteredPosts.length
+                    ? `Load more notes (${effectiveTotalNotes - filteredPosts.length} older)`
+                    : 'Load more notes'}
                 </button>
               </div>
             )}

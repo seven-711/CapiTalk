@@ -2,11 +2,13 @@
 
 import React from 'react';
 import dynamic from 'next/dynamic';
+import { flushSync } from 'react-dom';
 import { useChatStore } from '../lib/store/useChatStore';
 import { Navbar } from '../components/Navbar';
 import { CoinMascot } from '../components/CoinMascot';
 import { LoudspeakerLiveBanner } from '../components/LoudspeakerLiveBanner';
 import { HeroPaperCutScene, CommunityPaperCutScene, FacebookIcon } from '../components/PaperCutArt';
+import { TocPromoVideoModal, type TocPromoVideoModalHandle } from '../components/TocPromoVideoModal';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 
 const ViewFallback = () => (
@@ -58,6 +60,7 @@ export default function Home() {
     actionToast,
     clearToast,
     freedomPosts,
+    totalActiveFreedomPostsCount,
     cancelSearch,
     isMatchTransitioning,
     setIsMatchTransitioning,
@@ -70,6 +73,15 @@ export default function Home() {
   const [transitionPhase, setTransitionPhase] = React.useState<'idle' | 'in' | 'out'>('idle');
   const dotLottieRef = React.useRef<any>(null);
 
+  const approvedLoadedNotesCount = React.useMemo(
+    () =>
+      (freedomPosts || []).filter(
+        (p) => (!p.dedicated_to || p.message) && p.status !== 'pending' && p.status !== 'rejected'
+      ).length,
+    [freedomPosts]
+  );
+  const displayFreedomWallCount = Math.max(approvedLoadedNotesCount, totalActiveFreedomPostsCount);
+
   const isMatchmakingTimedOut = showQueueTimeoutModal || (viewState === 'queue' && !isSearching && searchingTimeSeconds >= 35);
   const shouldHideNavAndFooter = viewState === 'chat' || (viewState === 'queue' && isSearching) || isMatchmakingTimedOut || viewState === 'midterm_szn' || transitionPhase !== 'idle';
 
@@ -80,6 +92,9 @@ export default function Home() {
   }, [viewState, setViewState]);
 
   const [hasAcceptedToc, setHasAcceptedToc] = React.useState<boolean | null>(null);
+  const [showTocPromoModal, setShowTocPromoModal] = React.useState(false);
+  const promoModalRef = React.useRef<TocPromoVideoModalHandle | null>(null);
+  const pendingStreakAfterPromoRef = React.useRef(false);
 
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -100,12 +115,24 @@ export default function Home() {
         sessionStorage.setItem('capitalk_toc_accepted_session', 'true');
       } catch (e) {}
     }
-    setHasAcceptedToc(true);
-    checkAndTriggerStreak(true);
-    if (viewState === 'terms') {
-      setViewState('landing');
-    }
+    pendingStreakAfterPromoRef.current = true;
+    flushSync(() => {
+      setHasAcceptedToc(true);
+      setShowTocPromoModal(true);
+      if (viewState === 'terms') {
+        setViewState('landing');
+      }
+    });
+    promoModalRef.current?.playFromGesture();
   };
+
+  const handleCloseTocPromo = React.useCallback(() => {
+    setShowTocPromoModal(false);
+    if (pendingStreakAfterPromoRef.current) {
+      pendingStreakAfterPromoRef.current = false;
+      checkAndTriggerStreak(true);
+    }
+  }, [checkAndTriggerStreak]);
 
   // Match Preloader Transition Trigger (green_splash_transition.lottie)
   React.useEffect(() => {
@@ -422,7 +449,7 @@ export default function Home() {
                         Freedom Wall
                       </span>
                       <span className="inline-block text-[10px] sm:text-[11px] text-[var(--accent-maroon-ink)] font-normal mt-0.5">
-                        {freedomPosts.length > 0 ? `${freedomPosts.length} Notes` : 'Campus Notes'}
+                        {displayFreedomWallCount > 0 ? `${displayFreedomWallCount} Notes` : 'Campus Notes'}
                       </span>
                     </div>
                   </button>
@@ -687,6 +714,12 @@ export default function Home() {
           </div>
         </footer>
       )}
+
+      <TocPromoVideoModal
+        ref={promoModalRef}
+        isOpen={showTocPromoModal}
+        onClose={handleCloseTocPromo}
+      />
 
       {showStreakCelebrationModal && (
         <StreakModal

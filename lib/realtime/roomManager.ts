@@ -778,18 +778,24 @@ class RoomManager {
   private lastDeliveryErrorToastAt = 0;
 
   private notifyDeliveryFailure(err: any) {
+    const ws = this.getSocket();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      // Live WebSocket already relays the message; Firestore failure only affects reload backup.
+      return;
+    }
     const now = Date.now();
     if (now - this.lastDeliveryErrorToastAt < 15000) return;
     this.lastDeliveryErrorToastAt = now;
     try {
       const { useChatStore } = require('../store/useChatStore');
-      const isQuota = err?.code === 'resource-exhausted' || String(err?.message || '').toLowerCase().includes('quota');
+      const code = err?.code || 'unknown';
+      const isQuota = code === 'resource-exhausted' || String(err?.message || '').toLowerCase().includes('quota');
       useChatStore.setState({
         actionToast: {
           type: 'error',
           message: isQuota
             ? '⚠️ Message delivery delayed: server Firestore quota temporarily exceeded.'
-            : '⚠️ Could not sync message to server. Please check your connection.',
+            : `⚠️ Could not sync message to server (${code}). Please check your connection.`,
         },
       });
     } catch (e) {}
@@ -838,13 +844,27 @@ class RoomManager {
         reply_to: safeReplyTo,
         reactions: msg.reactions || null,
         created_at: msg.created_at || new Date().toISOString(),
-        game_data: msg.game_data || null,
+        ...(msg.game_data ? { game_data: msg.game_data } : {}),
       });
 
       const msgRef = doc(db, COLLECTIONS.MESSAGES, msg.id);
-      setDoc(msgRef, payload).catch((err) => {
+      setDoc(msgRef, payload).catch(async (err) => {
         console.warn('[Firestore Messages Insert Notice]', err?.message || err);
-        if (err?.code === 'permission-denied' || err?.code === 'invalid-argument') {
+        if (err?.code === 'permission-denied') {
+          try {
+            const res = await fetch('/api/messages/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            if (res.ok) return;
+          } catch (syncErr) {
+            console.warn('[Messages Sync Fallback Error]', syncErr);
+          }
+          this.notifyDeliveryFailure(err);
+          return;
+        }
+        if (err?.code === 'invalid-argument') {
           this.notifyDeliveryFailure(err);
           return;
         }

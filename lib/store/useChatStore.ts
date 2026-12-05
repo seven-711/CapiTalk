@@ -12,6 +12,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
@@ -383,6 +384,7 @@ interface ChatStoreState {
   profanityStrikes: number;
   bayotCount: number;
   freedomPosts: FreedomPost[];
+  totalActiveFreedomPostsCount: number;
   hasMoreFreedomPosts: boolean;
   isFetchingMoreFreedomPosts: boolean;
   loadMoreFreedomPosts: () => Promise<void>;
@@ -2099,14 +2101,32 @@ export const useChatStore = create<ChatStoreState>()(
 
       fetchFreedomWallSettings: async () => {
         if (typeof window === 'undefined') return;
+        let resolvedActiveCount: number | null = null;
         try {
           const res = await fetch('/api/freedom-wall/post', { cache: 'no-store' });
-          if (!res.ok) return;
-          const data = await res.json().catch(() => null);
-          if (data && typeof data.requireNoteApproval === 'boolean') {
-            set({ requireNoteApproval: data.requireNoteApproval });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data && typeof data.requireNoteApproval === 'boolean') {
+              set({ requireNoteApproval: data.requireNoteApproval });
+            }
+            if (data && typeof data.activeNotesCount === 'number' && Number.isFinite(data.activeNotesCount)) {
+              resolvedActiveCount = data.activeNotesCount;
+            }
           }
         } catch (e) {}
+
+        if (resolvedActiveCount === null && db && isFirebaseConfigured) {
+          try {
+            const snap = await getCountFromServer(
+              query(collection(db, COLLECTIONS.FREEDOM_POSTS), where('status', '==', 'approved'))
+            );
+            resolvedActiveCount = snap.data().count;
+          } catch (e) {}
+        }
+
+        if (typeof resolvedActiveCount === 'number' && resolvedActiveCount >= 0) {
+          set({ totalActiveFreedomPostsCount: resolvedActiveCount });
+        }
       },
 
       setRequireNoteApproval: async (enabled: boolean) => {
@@ -2348,6 +2368,7 @@ export const useChatStore = create<ChatStoreState>()(
       profanityStrikes: 0,
       bayotCount: 0,
       freedomPosts: [],
+      totalActiveFreedomPostsCount: 0,
       hasMoreFreedomPosts: true,
       isFetchingMoreFreedomPosts: false,
       loadMoreFreedomPosts: async () => {},
@@ -4440,6 +4461,9 @@ export const useChatStore = create<ChatStoreState>()(
           set({
             freedomPosts: updated,
             myPostIds: updatedMyPostIds,
+            ...(resolvedStatus === 'approved'
+              ? { totalActiveFreedomPostsCount: Math.max(get().totalActiveFreedomPostsCount, 0) + 1 }
+              : {}),
             actionToast: {
               type: 'announcement',
               message: postData.is_admin
@@ -4485,7 +4509,10 @@ export const useChatStore = create<ChatStoreState>()(
             post.id === postId ? { ...post, status: 'approved' as const } : post
           );
           persistFreedomWallState(updated);
-          set({ freedomPosts: updated });
+          set({
+            freedomPosts: updated,
+            totalActiveFreedomPostsCount: Math.max(get().totalActiveFreedomPostsCount, 0) + 1,
+          });
         }
 
         if (queuedApprovals.size >= 20) {
@@ -4527,15 +4554,24 @@ export const useChatStore = create<ChatStoreState>()(
           idSet.has(post.id) ? { ...post, status: 'approved' as const } : post
         );
         persistFreedomWallState(updated);
-        set({ freedomPosts: updated });
+        set({
+          freedomPosts: updated,
+          totalActiveFreedomPostsCount: Math.max(get().totalActiveFreedomPostsCount, 0) + matchingPosts.length,
+        });
 
         await flushQueuedApprovals(get, set);
       },
 
       deleteFreedomPost: (postId: string) => {
         const { freedomPosts, myPostIds, myPseudonyms, currentUser } = get();
+        const target = freedomPosts.find((p) => p.id === postId);
         const updated = freedomPosts.filter((p) => p.id !== postId);
         const updatedMyPostIds = (myPostIds || []).filter((id) => id !== postId);
+        if (target && target.status !== 'pending' && target.status !== 'rejected') {
+          set({
+            totalActiveFreedomPostsCount: Math.max(0, get().totalActiveFreedomPostsCount - 1),
+          });
+        }
         const userId =
           currentUser?.id ||
           (typeof window !== 'undefined' ? localStorage.getItem('capitalk_user_id') : '') ||

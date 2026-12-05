@@ -4,11 +4,18 @@
  * Handles: queue join/leave, matchmaking, chat relay, typing, skip signals
  */
 
+const http = require('http');
 const { WebSocketServer } = require('ws');
 
-const PORT = process.env.PORT || 4000;
+const PORT = Number(process.env.PORT || 4000);
 const RECENT_RELAXATION_MS = 3000;
-const wss = new WebSocketServer({ port: PORT });
+
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('CapiTalk WebSocket Server OK');
+});
+
+const wss = new WebSocketServer({ server });
 
 // Map: userId -> { ws, user, filter, joinedAt }
 const queue = new Map();
@@ -541,4 +548,6 @@ wss.on('connection', (ws) => {
   });
 });
 
-console.log(`✅ CapiTalk WebSocket server running on ws://localhost:${PORT}`);
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`✅ CapiTalk WebSocket server running on 0.0.0.0:${PORT} (env PORT=${process.env.PORT || 'unset'})`);
+});
